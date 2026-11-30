@@ -235,6 +235,12 @@ class SmtpClient
         $plainText = $msg['body_text'] ?? strip_tags($msg['body_html'] ?? '');
         $htmlBody  = $msg['body_html'] ?? nl2br(htmlspecialchars($plainText));
 
+        // Abuse report (3.6.3): clean text part + dark-mode aware HTML document
+        if (!isset($msg['body_text']) && isset($msg['body_html']) && AbuseReport::isReportHtml((string) $msg['body_html'])) {
+            $plainText = AbuseReport::toPlainText((string) $msg['body_html']);
+            $htmlBody  = AbuseReport::toHtmlDocument((string) $msg['body_html']);
+        }
+
         $body = '';
 
         if ($hasAttachments) {

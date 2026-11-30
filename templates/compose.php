@@ -324,6 +324,7 @@ $hasPrefillCc    = !empty($prefill['cc']);
     var initialHtml = <?= json_encode((string)($prefill['body_html'] ?? '')) ?>;
     var signature   = <?= json_encode((string)$signature) ?>;
     var isEditDraft = <?= !empty($prefill['draft_uid']) ? 'true' : 'false' ?>;
+    var bodyBeforeSignature = <?= !empty($prefill['body_before_signature']) ? 'true' : 'false' ?>;
     var resumeSend  = <?= $resumeSend ? 'true' : 'false' ?>;
     var defaultColor = '';
     var imgOverlay = null;
@@ -341,10 +342,17 @@ $hasPrefillCc    = !empty($prefill['cc']);
         var content = '';
         // Only add signature automatically for new messages/replies, not when resuming a draft
         // as the draft likely already contains the signature from the previous save.
-        if (signature && !isEditDraft && !resumeSend) {
-            content += '<p><br></p><div class="wm-signature">' + signature + '</div><br><br>';
+        var sigBlock = (signature && !isEditDraft && !resumeSend)
+            ? '<p><br></p><div class="wm-signature">' + signature + '</div><br><br>'
+            : '';
+        if (bodyBeforeSignature) {
+            // Prefilled text first (e.g. abuse report), signature after it.
+            if (initialHtml) content += initialHtml;
+            content += sigBlock;
+        } else {
+            content += sigBlock;
+            if (initialHtml) content += initialHtml;
         }
-        if (initialHtml) content += initialHtml;
         return content;
     }
 
@@ -1450,3 +1458,5 @@ document.getElementById('show-replyto')?.addEventListener('click', function() {
 });
 </script>
 <?php endif; ?>
+
+<?php include __DIR__ . '/report_abuse_compose.php'; ?>

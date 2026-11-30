@@ -706,6 +706,7 @@ const COMPOSE_PREFILL_ALLOWED_KEYS = [
     'folder',
     'from_unified',
     'resume_send',
+    'body_before_signature',
 ];
 
 function sanitizeComposePrefill(array $prefill): array
@@ -3631,6 +3632,152 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             redirect('?action=inbox&folder=' . urlencode($draftsFolder));
         }
+}
+
+// ── Report abuse (spam / phishing) → pre-filled compose ──────────────────────
+// Works on a normal message and on an attached .eml (IMAP section id in `section`).
+//   report_abuse_analyze  (AJAX GET)  IP candidates of the message, or – with `ip` – RIPEstat abuse contacts
+//   report_abuse_eml      (GET)       original message / attached .eml, used to attach it to the report
+//   report_abuse_prepare  (POST)      builds the report and opens the normal compose page
+if (in_array($action, ['report_abuse_analyze', 'report_abuse_eml', 'report_abuse_prepare'], true)) {
+    $raIn      = $action === 'report_abuse_prepare' ? $_POST : $_GET;
+    $raMsgNo   = (int) ($raIn['msg'] ?? 0);
+    $raFolder  = (string) ($raIn['folder'] ?? 'INBOX');
+    $raSection = (string) ($raIn['section'] ?? '');
+    $raAccount = resolveTargetAccountId(
+        $accountMgr,
+        $userId,
+        $accountId,
+        (isset($raIn['account_id']) && (int) $raIn['account_id'] > 0) ? (int) $raIn['account_id'] : null
+    );
+    $raBackUrl = '?action=view&folder=' . urlencode($raFolder) . '&msg=' . $raMsgNo
+        . ($raAccount !== $accountId ? '&account_id=' . $raAccount : '')
+        . ($fromUnified !== '' ? '&from_unified=' . urlencode($fromUnified) : '');
+
+    // Contact lookup for one IP only (no IMAP access needed)
+    if ($action === 'report_abuse_analyze' && isAjax() && trim((string) ($_GET['ip'] ?? '')) !== '') {
+        $raIp = trim((string) $_GET['ip']);
+        if (!AbuseReport::isPublicIp($raIp)) {
+            jsonResponse(['ok' => false, 'error' => 'Invalid or non-public IP address.']);
+        }
+        try {
+            jsonResponse(['ok' => true, 'contacts' => AbuseReport::abuseContacts($raIp)]);
+        } catch (Throwable $e) {
+            error_log('Abuse contact lookup failed for ' . $raIp . ': ' . $e->getMessage());
+            jsonResponse(['ok' => true, 'contacts' => [], 'warning' => 'Could not query RIPEstat right now.']);
+        }
+    }
+
+    $raValid = $raMsgNo > 0 && ($raSection === '' || preg_match('/^[0-9]+(\.[0-9]+)*$/', $raSection) === 1);
+    if (!$raValid) {
+        if ($action === 'report_abuse_analyze') {
+            jsonResponse(['ok' => false, 'error' => 'Invalid message reference.']);
+        }
+        if ($action === 'report_abuse_eml') {
+            http_response_code(400);
+            exit('Invalid message reference.');
+        }
+        flashSet('danger', 'Invalid message reference.');
+        redirect('?action=inbox');
+    }
+
+    // Original message / attached .eml, to be attached to the report
+    if ($action === 'report_abuse_eml') {
+        try {
+            $imap = $accountMgr->imapConnect($raAccount);
+            $raFolder = validateSourceFolder($imap, $raFolder);
+            $raw = AbuseReport::loadRaw($imap, $raFolder, $raMsgNo, $raSection);
+            $imap->disconnect();
+            if (ob_get_level()) ob_clean();
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Type: message/rfc822');
+            header('Content-Disposition: attachment; filename="original-message.eml"');
+            header('Content-Length: ' . strlen($raw));
+            echo $raw;
+            exit;
+        } catch (Throwable $e) {
+            error_log('Abuse report eml load failed for user ' . $userId . ', account ' . $raAccount . ', msg ' . $raMsgNo . ': ' . $e->getMessage());
+            http_response_code(500);
+            exit('Error loading message.');
+        }
+    }
+
+    // Header block of the message / attached .eml
+    try {
+        $imap = $accountMgr->imapConnect($raAccount);
+        $raFolder = validateSourceFolder($imap, $raFolder);
+        $raRawHeaders = AbuseReport::loadHeaders($imap, $raFolder, $raMsgNo, $raSection);
+        $imap->disconnect();
+    } catch (Throwable $e) {
+        error_log('Abuse report headers load failed for user ' . $userId . ', account ' . $raAccount . ', msg ' . $raMsgNo . ': ' . $e->getMessage());
+        if ($action === 'report_abuse_analyze') {
+            jsonResponse(['ok' => false, 'error' => 'Could not load the message headers.']);
+        }
+        flashSet('danger', 'Could not load the message headers. Please try again later.');
+        redirect($raBackUrl);
+    }
+    $raHeaders = AbuseReport::parseHeaders($raRawHeaders);
+    $raPick    = AbuseReport::pickAccount($accounts, $raAccount, $raHeaders);
+
+    if ($action === 'report_abuse_analyze') {
+        jsonResponse([
+            'ok'             => true,
+            'candidates'     => AbuseReport::candidates($raHeaders),
+            'sender_account' => $raPick['email'],
+            'sender_exact'   => $raPick['exact'],
+        ]);
+    }
+
+    // report_abuse_prepare (POST; CSRF is already validated by requireAuth())
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        redirect($raBackUrl);
+    }
+    $raIp     = trim((string) ($_POST['ip'] ?? ''));
+    $raType   = AbuseReport::normalizeType((string) ($_POST['type'] ?? 'generic'));
+    $raAttach = !empty($_POST['attach']);
+    $raStyled = !empty($_POST['html_format']);
+    $raLeft   = $raStyled && !empty($_POST['html_left']);
+    if (!AbuseReport::isPublicIp($raIp)) {
+        flashSet('danger', 'Please enter a valid public IP address to report.');
+        redirect($raBackUrl);
+    }
+
+    $raNotes    = [];
+    $raContacts = [];
+    try {
+        $raContacts = AbuseReport::abuseContacts($raIp);
+        if (!$raContacts) {
+            $raNotes[] = '[NO ABUSE CONTACT FOUND ON RIPESTAT FOR ' . $raIp . ' - ADD THE RECIPIENT MANUALLY, THEN DELETE THIS LINE]';
+        }
+    } catch (Throwable $e) {
+        error_log('Abuse contact lookup failed for ' . $raIp . ': ' . $e->getMessage());
+        $raNotes[] = '[RIPESTAT LOOKUP FAILED - ADD THE RECIPIENT MANUALLY, THEN DELETE THIS LINE]';
+    }
+    if (!$raPick['exact']) {
+        $raNotes[] = '[CHECK THE FROM ACCOUNT: none of your accounts matches the recipient of this message ('
+            . ($raPick['wanted'] ? implode(', ', array_slice($raPick['wanted'], 0, 3)) : 'no recipient found')
+            . '); using ' . ($raPick['email'] !== '' ? $raPick['email'] : 'the current account') . '. DELETE THIS LINE BEFORE SENDING]';
+    }
+
+    $_SESSION['compose_prefill'] = sanitizeComposePrefill([
+        'to'           => implode(', ', $raContacts),
+        'subject'      => AbuseReport::buildSubject($raType, $raIp),
+        'body_html'    => AbuseReport::buildBodyHtml($raType, $raIp, $raRawHeaders, $raAttach, $raNotes, $raStyled, $raLeft),
+        'from_account' => $raPick['id'],
+        // The report text goes first, the signature after it (replies keep the signature on top).
+        'body_before_signature' => true,
+    ]);
+    if ($raAttach) {
+        $_SESSION['report_abuse_attach'] = [
+            'folder'     => $raFolder,
+            'msg'        => $raMsgNo,
+            'section'    => $raSection,
+            'account_id' => $raAccount,
+        ];
+    } else {
+        unset($_SESSION['report_abuse_attach']);
+    }
+    redirect('?action=compose' . ($fromUnified !== '' ? '&from_unified=' . urlencode($fromUnified) : ''));
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
