@@ -17,6 +17,7 @@ A PHP Web Mail Client
 9. Possibility to use without MySQL database. SQL Lite is used and some config are stored in PHP config file.
 10. Headers check
 11. Folders manager
+12. Report abuse (spam / phishing) to the sender's ISP with one click
 
 ---
 
@@ -57,6 +58,11 @@ https://github.com/PeopleInside/WebyMail/releases
 - **Quick Fix Actions**: If the security banner alerts logged-in users to insecure file permissions or disabled login CAPTCHA, clicking **Fix Permissions** or **Enable CAPTCHA** in **Settings → System & Maintenance** safely applies the recommended hardening automatically.
 
 ## Changelog (Recent)
+
+### 3.6.3
+- Added **Report** (red icon) in the message toolbar, in the `.eml` attachment preview modal and in the standalone (Full Tab) `.eml` preview. It detects the sending IP (`Received-SPF` / `Authentication-Results` first, then the `Received` chain from the oldest hop), looks up the abuse contact on RIPEstat (server side) and opens the normal compose page pre-filled with an English abuse report: recipient, subject, incident details, RIPEstat link, received chain and full headers. Report type (Generic / Spam / Phishing), the IP and the optional attachment of the original `.eml` can be chosen in the dialog; nothing is sent until you press **Send**. The *From* account is the one whose address matches the message recipient (`Delivered-To`, `X-Original-To`, `To`, `Cc`).
+- The report text is placed **above** the e-mail signature in the compose page (the signature follows it). The dialog also has an optional **Elegant HTML format** check box (with **Align left** as alternative to the centered card). The template is intentionally simple so it also works well when the report is received by a ticket system: a single container with standard tags (`h2`, `p`, `b`, `pre`), "Label: value" lines instead of table layouts, no images or remote resources, and a readable `text/plain` part generated alongside the HTML. The report sets no background and no text colour (semi-transparent greys and a red accent only), so it takes the light or dark theme of the reader's client; when sending, `color-scheme` meta tags and a small fixed `<style>` block are added to the HTML head so dark-mode clients treat the message as dark-capable instead of forcing a white page.
+- No change to existing features: new files are `src/AbuseReport.php`, `templates/report_abuse_modal.php`, `templates/report_abuse_compose.php`, `assets/js/report-abuse.js` and `assets/js/report-abuse-compose.js`; existing templates only gained the buttons / includes.
 
 ### 3.6.2
 - `.eml` attachment previews (modal and standalone Full Tab) now block remote images by default, show the **"External images have been blocked"** banner with a **Show images** button (same behaviour as normal messages), and only load them after an explicit request. Reply / Reply All / Forward on an attached `.eml` keep remote images in the quoted body only if they were accepted.

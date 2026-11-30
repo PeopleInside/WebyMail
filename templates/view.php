@@ -90,6 +90,12 @@ $moveTargets     = array_values(array_filter($targetFolders ?? $folders ?? [], s
     </form>
     <?php endif; ?>
 
+    <button type="button" class="btn btn-ghost btn-sm report-abuse-trigger" id="report-abuse-btn" title="Report this message to the sender's ISP (abuse contact)"
+            data-folder="<?= htmlspecialchars($folder) ?>" data-msg="<?= $msgNo ?>" data-account="<?= $targetAccountId ?>" data-unified="<?= htmlspecialchars($fromUnified) ?>">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="#d92d20" stroke="none"><circle cx="12" cy="12" r="11"/><rect x="10.6" y="5.5" width="2.8" height="9" rx="1.4" fill="#fff"/><circle cx="12" cy="18" r="1.7" fill="#fff"/></svg>
+        Report
+    </button>
+
     <form method="post" action="?action=delete&folder=<?= $folderEnc ?>&msg=<?= $msgNo ?><?= $accountParam ?><?= $unifiedParam ?><?= htmlspecialchars($filterParam) ?>" style="display:inline" id="delete-msg-form">
         <?= csrfInput() ?>
         <button class="btn btn-ghost btn-sm text-danger" title="Delete">
@@ -292,6 +298,9 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
     </div>
 </div>
 
+<!-- Report abuse modal (3.6.3) -->
+<?php include __DIR__ . '/report_abuse_modal.php'; ?>
+
 <!-- EML Preview Modal (In-browser viewer without downloading) -->
 <div id="eml-preview-modal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.6);backdrop-filter:blur(3px);align-items:center;justify-content:center;padding:1rem">
     <div style="background:var(--wm-surface);border:1px solid var(--wm-border);border-radius:12px;box-shadow:var(--wm-shadow);width:min(900px,96vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden">
@@ -316,6 +325,10 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
                 <button type="button" id="eml-modal-headers-btn" class="btn btn-ghost btn-sm" title="View .eml email headers" disabled>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                     <span>Headers</span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm report-abuse-trigger" id="eml-modal-report-btn" data-from-eml-modal="1" title="Report this attached email to the sender's ISP (abuse contact)">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="#d92d20" stroke="none"><circle cx="12" cy="12" r="11"/><rect x="10.6" y="5.5" width="2.8" height="9" rx="1.4" fill="#fff"/><circle cx="12" cy="18" r="1.7" fill="#fff"/></svg>
+                    <span>Report</span>
                 </button>
                 <a id="eml-modal-newtab" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" title="Open in new window">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>

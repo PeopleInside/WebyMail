@@ -49,6 +49,11 @@ $rawHeaders      = (string) ($eml['raw_headers'] ?? '');
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
         Headers
     </button>
+    <button type="button" class="btn btn-ghost btn-sm report-abuse-trigger" id="eml-standalone-report-btn" title="Report this attached email to the sender's ISP (abuse contact)"
+            data-folder="<?= htmlspecialchars($folder) ?>" data-msg="<?= (int)$msgNo ?>" data-section="<?= htmlspecialchars($section) ?>" data-account="<?= $targetAccountId ?>" data-unified="<?= htmlspecialchars($fromUnified) ?>">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="#d92d20" stroke="none"><circle cx="12" cy="12" r="11"/><rect x="10.6" y="5.5" width="2.8" height="9" rx="1.4" fill="#fff"/><circle cx="12" cy="18" r="1.7" fill="#fff"/></svg>
+        Report
+    </button>
     <a href="<?= htmlspecialchars($downloadUrl) ?>" class="btn btn-outline btn-sm" download title="Download .eml file">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Download .eml
@@ -189,6 +194,9 @@ $rawHeaders      = (string) ($eml['raw_headers'] ?? '');
         </div>
     </div>
 </div>
+
+<!-- Report abuse modal (3.6.3) -->
+<?php include __DIR__ . '/report_abuse_modal.php'; ?>
 
 <!-- Headers modal -->
 <div id="headers-modal" style="display:none;position:fixed;inset:0;z-index:1010;background:rgba(0,0,0,.5);align-items:center;justify-content:center">
