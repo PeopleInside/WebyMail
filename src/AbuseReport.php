@@ -353,7 +353,6 @@ final class AbuseReport
             ]);
             $res  = curl_exec($ch);
             $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-            curl_close($ch);
             if (!is_string($res) || $code !== 200) {
                 throw new RuntimeException('RIPEstat request failed (HTTP ' . $code . ').');
             }
@@ -368,8 +367,11 @@ final class AbuseReport
         ]]);
         $res = @file_get_contents($url, false, $ctx);
         $code = 0;
-        if (!empty($http_response_header) && is_array($http_response_header)
-            && preg_match('#HTTP/[\d.]+ (\d{3})#', (string) $http_response_header[0], $m)) {
+        $responseHeaders = function_exists('http_get_last_response_headers')
+            ? http_get_last_response_headers()
+            : ($http_response_header ?? []);
+        if (!empty($responseHeaders) && is_array($responseHeaders)
+            && preg_match('#HTTP/[\d.]+ (\d{3})#', (string) $responseHeaders[0], $m)) {
             $code = (int) $m[1];
         }
         if ($res === false || $code !== 200) {

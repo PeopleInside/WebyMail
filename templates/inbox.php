@@ -67,6 +67,17 @@ $moveTargets = array_values(array_filter($folders ?? [], static function (array 
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
     </button>
 
+    <?php if (!($isTrash ?? false) && $total > 0): ?>
+    <form method="post" action="?action=move_all_to_trash" style="margin:0" id="move-all-trash-form" data-folder-name="<?= htmlspecialchars($folder ?? 'INBOX') ?>" data-message-count="<?= (int) $total ?>">
+        <?= csrfInput() ?>
+        <input type="hidden" name="folder" value="<?= htmlspecialchars($folder ?? 'INBOX') ?>">
+        <button type="submit" class="btn btn-outline btn-sm wm-move-all-trash-btn" title="Move all messages in this folder to Trash (Undo available for 1 minute)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>
+            Move all to Trash
+        </button>
+    </form>
+    <?php endif; ?>
+
     <?php if (($isTrash ?? false) || ($isSpam ?? false)): ?>
     <form method="post" action="?action=empty_folder" style="margin:0" id="empty-folder-form">
         <?= csrfInput() ?>
@@ -108,8 +119,13 @@ $moveTargets = array_values(array_filter($folders ?? [], static function (array 
     </div>
     <?php else: ?>
     <?php foreach ($messages as $msg): ?>
+    <?php
+        $rowHref = ($isDrafts ?? false)
+            ? '?action=compose&folder=' . $folderEnc . '&edit_draft=' . (int)$msg['msg_no'] . $filterParam
+            : '?action=view&folder=' . $folderEnc . '&msg=' . (int)$msg['msg_no'] . $filterParam;
+    ?>
     <div class="wm-mail-row <?= $msg['is_read'] ? '' : 'unread' ?>"
-         data-href="<?= '?action=view&folder=' . $folderEnc . '&msg=' . (int)$msg['msg_no'] . $filterParam ?>">
+         data-href="<?= htmlspecialchars($rowHref) ?>">
         <div class="wm-mail-check">
             <input type="checkbox" class="mail-checkbox" data-uid="<?= (int)$msg['uid'] ?>">
         </div>
@@ -117,13 +133,18 @@ $moveTargets = array_values(array_filter($folders ?? [], static function (array 
             <?php 
                 $senderStr = (string)($msg['from'] ?? '');
                 $cleanSender = trim(preg_replace('/<.*?>/', '', $senderStr), " \t\n\r\0\x0B\"'");
-                $senderInitial = strtoupper(substr($cleanSender ?: 'M', 0, 1));
-                $avatarColors = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777', '#0891b2', '#4f46e5', '#ea580c'];
+                $senderRawChar = function_exists('mb_substr')
+                    ? mb_substr($cleanSender !== '' ? $cleanSender : 'M', 0, 1, 'UTF-8')
+                    : substr($cleanSender !== '' ? $cleanSender : 'M', 0, 1);
+                $senderInitial = function_exists('mb_strtoupper')
+                    ? mb_strtoupper($senderRawChar, 'UTF-8')
+                    : strtoupper($senderRawChar);
+                $avatarColors = ['#2563a8', '#0e7490', '#1d6f8a', '#3b5f8a', '#4f46e5', '#0f766e', '#2c5282', '#336699'];
                 $colorIdx = abs(crc32($senderStr)) % count($avatarColors);
                 $avatarBg = $avatarColors[$colorIdx];
             ?>
-            <div class="wm-sender-avatar" style="width:24px;height:24px;border-radius:50%;background:<?= $avatarBg ?>;color:#ffffff;display:inline-flex;align-items:center;justify-content:center;font-size:.68rem;font-weight:700;flex-shrink:0;box-shadow:0 1px 2px rgba(0,0,0,0.1)">
-                <?= $senderInitial ?>
+            <div class="wm-sender-avatar" style="width:24px;height:24px;border-radius:50%;background:<?= $avatarBg ?>;color:#ffffff;display:inline-flex;align-items:center;justify-content:center;font-size:.68rem;font-weight:700;flex-shrink:0;box-shadow:0 1px 2px rgba(0,0,0,0.08)">
+                <?= htmlspecialchars($senderInitial) ?>
             </div>
             <?php if (!$msg['is_read']): ?>
             <span style="display:inline-block;width:7px;height:7px;background:var(--wm-primary);border-radius:50%;flex-shrink:0" title="Unread"></span>

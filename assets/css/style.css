@@ -13,37 +13,38 @@
     --wm-hue: 214;
 
     /* Surfaces */
-    --wm-bg:            #f0f4f8;
+    --wm-bg:            #f3f7fc;
     --wm-surface:       #ffffff;
-    --wm-surface-2:     #f7f9fb;
-    --wm-border:        #d8e0e8;
-    --wm-shadow:        0 1px 4px rgba(0,0,0,.08), 0 4px 16px rgba(0,0,0,.06);
+    --wm-surface-2:     #f5f9fe;
+    --wm-border:        #d5e0ec;
+    --wm-shadow:        0 2px 6px rgba(15,35,56,.06), 0 10px 28px rgba(15,35,56,.06);
 
     /* Text */
-    --wm-text:          #1a2332;
-    --wm-text-muted:    #6b7a8d;
+    --wm-text:          #132437;
+    --wm-text-muted:    #5a6f85;
     --wm-text-inverse:  #ffffff;
 
-    /* Brand */
-    --wm-primary:       #2563eb;
-    --wm-primary-hover: #1d4ed8;
+    /* Brand (Relaxing Blue) */
+    --wm-primary:       #2563a8;
+    --wm-primary-hover: #1d4f8a;
+    --wm-primary-soft:  rgba(37, 99, 168, 0.12);
     --wm-primary-text:  #ffffff;
 
     /* States */
-    --wm-success:       #16a34a;
-    --wm-danger:        #dc2626;
-    --wm-warning:       #d97706;
-    --wm-info:          #0891b2;
+    --wm-success:       #15803d;
+    --wm-danger:        #b42318;
+    --wm-warning:       #b45309;
+    --wm-info:          #0e7490;
 
     /* Sidebar */
-    --wm-sidebar-bg:    #1e2a3b;
-    --wm-sidebar-text:  #c8d8e8;
-    --wm-sidebar-hover: rgba(255,255,255,.08);
-    --wm-sidebar-active:#2563eb;
+    --wm-sidebar-bg:    #182b42;
+    --wm-sidebar-text:  #cbd9e9;
+    --wm-sidebar-hover: rgba(255,255,255,.09);
+    --wm-sidebar-active:#2563a8;
 
     /* Mail row */
-    --wm-row-unread:    #eff6ff;
-    --wm-row-hover:     #f0f4f8;
+    --wm-row-unread:    #edf4fc;
+    --wm-row-hover:     #f3f8fe;
 
     /* Inputs */
     --wm-input-bg:      #ffffff;
@@ -754,10 +755,14 @@ input:autofill {
     background: transparent;
 }
 
+.wm-main {
+    position: relative;
+}
+
 .wm-main.is-loading {
-    opacity: .6;
+    opacity: .68;
     pointer-events: none;
-    transition: opacity .12s ease;
+    transition: opacity .2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .wm-email-loading {
@@ -771,12 +776,29 @@ input:autofill {
 }
 
 .spinner {
+    position: relative;
     width: 24px;
     height: 24px;
-    border: 3px solid var(--wm-border);
-    border-top-color: var(--wm-primary);
+    border: none;
     border-radius: 50%;
-    animation: pow-spin .8s linear infinite;
+    background: transparent;
+}
+.spinner::before {
+    content: '';
+    position: absolute;
+    inset: 7px;
+    border-radius: 50%;
+    background: var(--wm-primary);
+    animation: wm-dot-breathe 1.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+.spinner::after {
+    content: '';
+    position: absolute;
+    inset: 2px;
+    border-radius: 50%;
+    background: var(--wm-primary);
+    opacity: .24;
+    animation: wm-halo-expand 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 /* Attachments */
@@ -1382,7 +1404,7 @@ input:autofill {
 .wm-settings-content {
     overflow-y: auto;
     padding: 1.5rem 2rem;
-    max-width: 700px;
+    max-width: 780px;
 }
 
 /* ----------------------------------------------------------
@@ -1965,4 +1987,634 @@ input:autofill {
     color: var(--wm-danger);
     opacity: .9;
 }
+
+/* =============================================================
+   WebyMail 3.6.4 – Fluid Central-Dot Pre-loader, Section Loader,
+   Smooth Section Transitions, 60s Undo Banner & Confirm Dialog
+   ============================================================= */
+
+@keyframes wm-dot-breathe {
+    0%, 100% {
+        transform: scale(0.84);
+        opacity: 0.9;
+    }
+    50% {
+        transform: scale(1.14);
+        opacity: 1;
+    }
+}
+
+@keyframes wm-halo-expand {
+    0% {
+        transform: scale(0.5);
+        opacity: 0.45;
+    }
+    70% {
+        opacity: 0.12;
+    }
+    100% {
+        transform: scale(2.15);
+        opacity: 0;
+    }
+}
+
+@keyframes wm-fade-slide-in {
+    0% {
+        opacity: 0;
+        transform: translateY(7px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes wm-banner-slide-up {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, 16px) scale(0.98);
+    }
+    100% {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
+    }
+}
+
+@keyframes wm-progress-sweep {
+    from {
+        transform: scaleX(1);
+    }
+    to {
+        transform: scaleX(0);
+    }
+}
+
+/* Full-screen relaxing blue Pre-loader */
+.wm-preloader {
+    position: fixed;
+    inset: 0;
+    z-index: 4000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.15rem;
+    background: radial-gradient(circle at 50% 42%, var(--wm-surface) 0%, var(--wm-bg) 70%);
+    transition: opacity .38s cubic-bezier(0.22, 1, 0.36, 1), transform .38s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity, transform;
+}
+
+.wm-preloader.is-hidden {
+    opacity: 0;
+    transform: scale(1.015);
+    pointer-events: none;
+}
+
+.wm-preloader-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--wm-text);
+}
+
+.wm-preloader-title span {
+    color: var(--wm-primary);
+}
+
+.wm-preloader-sub {
+    font-size: .78rem;
+    color: var(--wm-text-muted);
+    margin-top: -0.75rem;
+}
+
+/* Reusable fluid central-dot loader */
+.wm-fluid-loader {
+    position: relative;
+    width: 64px;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.wm-fluid-loader.is-sm {
+    width: 44px;
+    height: 44px;
+}
+
+.wm-fluid-dot {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--wm-primary);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--wm-primary) 16%, transparent);
+    animation: wm-dot-breathe 2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+    will-change: transform, opacity;
+}
+
+.wm-fluid-loader.is-sm .wm-fluid-dot {
+    width: 11px;
+    height: 11px;
+}
+
+.wm-fluid-halo,
+.wm-fluid-halo-delay {
+    position: absolute;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--wm-primary);
+    opacity: 0;
+    animation: wm-halo-expand 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    will-change: transform, opacity;
+}
+
+.wm-fluid-loader.is-sm .wm-fluid-halo,
+.wm-fluid-loader.is-sm .wm-fluid-halo-delay {
+    width: 22px;
+    height: 22px;
+}
+
+.wm-fluid-halo-delay {
+    animation-delay: 1.2s;
+}
+
+/* Right-pane section loader overlay (survives innerHTML swaps) */
+.wm-section-loader {
+    position: fixed;
+    top: 52px;
+    right: 0;
+    bottom: 0;
+    left: 240px;
+    z-index: 350;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .65rem;
+    background: color-mix(in srgb, var(--wm-bg) 72%, transparent);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s cubic-bezier(0.16, 1, 0.3, 1), left .2s ease;
+}
+
+.wm-shell.sidebar-collapsed .wm-section-loader {
+    left: 0;
+}
+
+.wm-section-loader.is-active {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.wm-section-loader-label {
+    font-size: .82rem;
+    font-weight: 500;
+    color: var(--wm-text-muted);
+}
+
+@media (max-width: 768px) {
+    .wm-section-loader {
+        left: 0;
+    }
+}
+
+/* Smooth entrance transition between sections */
+.wm-section-enter {
+    animation: wm-fade-slide-in .26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Subtle polish on mail rows & Move all to Trash button */
+.wm-mail-row {
+    transition: background-color .14s ease, transform .14s ease;
+}
+
+.wm-move-all-trash-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: .38rem;
+    color: var(--wm-danger);
+    border-color: color-mix(in srgb, var(--wm-danger) 35%, transparent);
+    background: color-mix(in srgb, var(--wm-danger) 5%, transparent);
+    white-space: nowrap;
+    transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+}
+
+.wm-move-all-trash-btn:hover {
+    background: color-mix(in srgb, var(--wm-danger) 11%, transparent);
+    border-color: var(--wm-danger);
+    color: var(--wm-danger);
+}
+
+/* Floating bottom 60-second Undo banner */
+.wm-undo-banner {
+    position: fixed;
+    bottom: 1.25rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3000;
+    width: calc(100% - 2rem);
+    max-width: 560px;
+    border-radius: 12px;
+    background: #0f2338;
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 16px 36px -12px rgba(15, 35, 56, 0.48);
+    overflow: hidden;
+    animation: wm-banner-slide-up .26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wm-undo-banner[hidden] {
+    display: none !important;
+}
+
+.wm-undo-banner-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: .8rem 1rem;
+}
+
+.wm-undo-banner-text {
+    min-width: 0;
+    flex: 1;
+}
+
+.wm-undo-banner-title {
+    font-size: .88rem;
+    font-weight: 600;
+    color: #ffffff;
+    line-height: 1.3;
+}
+
+.wm-undo-banner-meta {
+    font-size: .76rem;
+    color: #cbd5e1;
+    margin-top: .15rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.wm-undo-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    flex-shrink: 0;
+}
+
+.wm-undo-btn {
+    appearance: none;
+    border: none;
+    border-radius: 8px;
+    background: var(--wm-primary);
+    color: #ffffff;
+    font-size: .78rem;
+    font-weight: 600;
+    padding: .45rem .85rem;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color .15s ease;
+}
+
+.wm-undo-btn:hover {
+    background: var(--wm-primary-hover);
+}
+
+.wm-undo-btn:disabled {
+    opacity: .6;
+    cursor: wait;
+}
+
+.wm-undo-dismiss {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: #cbd5e1;
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    font-size: 1.15rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color .15s ease, color .15s ease;
+}
+
+.wm-undo-dismiss:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+.wm-undo-progress {
+    height: 3px;
+    width: 100%;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+}
+
+.wm-undo-progress-bar {
+    height: 100%;
+    width: 100%;
+    background: #6ea8e8;
+    transform-origin: left center;
+    animation-name: wm-progress-sweep;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+}
+
+/* Modern confirmation dialog for bulk actions */
+.wm-confirm-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 3500;
+    background: rgba(15, 35, 56, 0.48);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.wm-confirm-overlay[hidden] {
+    display: none !important;
+}
+
+.wm-confirm-card {
+    width: 100%;
+    max-width: 420px;
+    border-radius: 12px;
+    background: var(--wm-surface);
+    border: 1px solid var(--wm-border);
+    box-shadow: var(--wm-shadow);
+    padding: 1.25rem 1.35rem;
+    animation: wm-fade-slide-in .2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wm-confirm-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--wm-text);
+}
+
+.wm-confirm-message {
+    margin: .5rem 0 1.2rem;
+    font-size: .88rem;
+    line-height: 1.5;
+    color: var(--wm-text-muted);
+}
+
+.wm-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: .55rem;
+}
+
+/* Signature editor (Compose parity) */
+.wm-sig-editor-shell {
+    border: 1px solid var(--wm-border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--wm-surface);
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.wm-sig-editor-shell:focus-within {
+    border-color: var(--wm-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--wm-primary) 14%, transparent);
+}
+
+.wm-sig-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem .5rem;
+    padding: .55rem .65rem;
+    background: var(--wm-surface-2);
+    border-bottom: 1px solid var(--wm-border);
+}
+
+.wm-sig-toolbar .wm-editor-group {
+    margin-right: .25rem;
+    gap: .28rem;
+}
+
+.wm-sig-toolbar button {
+    border: 1px solid var(--wm-border);
+    background: var(--wm-surface);
+    color: var(--wm-text);
+    padding: .3rem .5rem;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: .8rem;
+    line-height: 1.2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    transition: background-color .14s ease, border-color .14s ease;
+}
+
+.wm-sig-toolbar button:hover {
+    background: var(--wm-row-hover, var(--wm-surface-2));
+    border-color: color-mix(in srgb, var(--wm-primary) 45%, var(--wm-border));
+}
+
+.wm-sig-toolbar select {
+    border: 1px solid var(--wm-border);
+    background: var(--wm-surface);
+    color: var(--wm-text);
+    border-radius: 6px;
+    padding: .22rem .4rem;
+    font-size: .78rem;
+    min-height: 28px;
+}
+
+.wm-sig-toolbar input[type="color"] {
+    border: 1px solid var(--wm-border);
+    border-radius: 6px;
+    height: 28px;
+    width: 34px;
+    padding: 0;
+    background: var(--wm-surface);
+    cursor: pointer;
+}
+
+.wm-sig-editor-area {
+    min-height: 200px;
+    max-height: 440px;
+    overflow-y: auto;
+    padding: .85rem .95rem;
+    background: var(--wm-surface);
+    color: var(--wm-text);
+    font-size: .9rem;
+    line-height: 1.5;
+    outline: none;
+}
+
+.wm-sig-editor-area img {
+    max-width: 100%;
+    height: auto;
+}
+
+.wm-sig-editor-area blockquote {
+    margin: .5rem 0;
+    padding: .35rem .85rem;
+    border-left: 3px solid var(--wm-primary);
+    color: var(--wm-text-muted);
+}
+
+.wm-sig-source-area {
+    width: 100%;
+    min-height: 200px;
+    box-sizing: border-box;
+    border: none;
+    padding: .85rem;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: .82rem;
+    background: var(--wm-surface);
+    color: var(--wm-text);
+    resize: vertical;
+    outline: none;
+}
+
+/* Thunderbird-style interactive recipient chips */
+.wm-compose-field-recipients {
+    align-items: flex-start;
+}
+
+.wm-compose-field-recipients > label {
+    padding-top: .34rem;
+}
+
+.wm-recipient-box {
+    flex: 1;
+    min-width: 0;
+    cursor: text;
+    border-radius: 7px;
+    padding: .15rem .25rem;
+    transition: box-shadow .15s ease, background-color .15s ease;
+}
+
+.wm-recipient-box:focus-within {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--wm-primary) 26%, transparent);
+    background: color-mix(in srgb, var(--wm-primary) 3%, transparent);
+}
+
+.wm-recipient-box.is-error {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--wm-danger) 55%, transparent);
+    background: color-mix(in srgb, var(--wm-danger) 5%, transparent);
+}
+
+.wm-recipient-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .32rem;
+    min-height: 30px;
+}
+
+.wm-recipient-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    max-width: 100%;
+    padding: .18rem .35rem .18rem .6rem;
+    border-radius: 999px;
+    font-size: .82rem;
+    line-height: 1.3;
+    background: var(--wm-primary-soft, color-mix(in srgb, var(--wm-primary) 12%, var(--wm-surface)));
+    color: var(--wm-text);
+    border: 1px solid color-mix(in srgb, var(--wm-primary) 28%, var(--wm-border));
+    transition: background-color .14s ease, border-color .14s ease;
+}
+
+.wm-recipient-chip:hover {
+    background: color-mix(in srgb, var(--wm-primary) 18%, var(--wm-surface));
+    border-color: color-mix(in srgb, var(--wm-primary) 50%, var(--wm-border));
+}
+
+.wm-recipient-chip.is-invalid {
+    background: color-mix(in srgb, var(--wm-danger) 12%, var(--wm-surface));
+    border-color: color-mix(in srgb, var(--wm-danger) 50%, var(--wm-border));
+    color: var(--wm-danger);
+}
+
+.wm-recipient-chip-label {
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 280px;
+}
+
+.wm-recipient-chip-remove {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--wm-text-muted);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: .95rem;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color .12s ease, color .12s ease;
+}
+
+.wm-recipient-chip-remove:hover {
+    background: color-mix(in srgb, var(--wm-danger) 16%, transparent);
+    color: var(--wm-danger);
+}
+
+.wm-recipient-chip-edit {
+    border: 1px solid var(--wm-primary) !important;
+    border-radius: 6px;
+    background: var(--wm-surface) !important;
+    color: var(--wm-text) !important;
+    font-size: .82rem !important;
+    padding: .18rem .45rem !important;
+    outline: none;
+    flex: 0 1 auto !important;
+    min-width: 120px;
+    max-width: 100%;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--wm-primary) 18%, transparent);
+}
+
+.wm-recipient-input {
+    flex: 1 1 140px !important;
+    min-width: 120px;
+    border: none !important;
+    outline: none;
+    background: transparent !important;
+    color: var(--wm-text);
+    font-size: .88rem !important;
+    padding: .2rem .15rem !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wm-fluid-dot,
+    .wm-fluid-halo,
+    .wm-fluid-halo-delay,
+    .spinner::before,
+    .spinner::after,
+    .wm-section-enter,
+    .wm-undo-banner,
+    .wm-confirm-card {
+        animation: none !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
 

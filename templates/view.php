@@ -523,9 +523,22 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
     }
 
     // Sandboxed iframe Email Body logic (opaque origin, no scripts, no same-origin)
-    var emailFrame   = document.getElementById('email-frame');
-    var emailLoading = document.getElementById('email-loading');
-    var emailError   = document.getElementById('email-error');
+    var emailFrame       = document.getElementById('email-frame');
+    var emailLoading     = document.getElementById('email-loading');
+    var emailError       = document.getElementById('email-error');
+    var bodyLoadSeq      = 0;
+    var bodyLoadAbort    = null;
+    var currentBodyImages = false;
+
+    function createSandboxedFrame(id, className, title) {
+        var f = document.createElement('iframe');
+        if (id) f.id = id;
+        f.className = className;
+        f.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+        f.setAttribute('referrerpolicy', 'no-referrer');
+        f.setAttribute('title', title);
+        return f;
+    }
 
     function syncEmailFramesTheme() {
         var theme = getResolvedTheme();
@@ -544,30 +557,163 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
     }
 
     if (emailFrame && <?php echo $hasHtml ? 'true' : 'false'; ?>) {
+        var showImagesBtn = document.getElementById('show-images-btn');
+        var banner        = document.getElementById('img-protection-banner');
+        var bannerText    = banner ? banner.querySelector('span') : null;
+        var defaultBannerText = bannerText ? bannerText.textContent : 'External images have been blocked to protect your privacy.';
+        var emailContainer = emailFrame.parentNode;
+
+        function setShowImagesState(loading, errText) {
+            if (!showImagesBtn) return;
+            showImagesBtn.disabled = !!loading;
+            if (loading) {
+                showImagesBtn.textContent = 'Loading…';
+                if (bannerText) bannerText.textContent = 'Loading external images…';
+            } else if (errText) {
+                showImagesBtn.textContent = 'Retry images';
+                if (bannerText) bannerText.textContent = errText;
+            } else {
+                showImagesBtn.textContent = 'Show images';
+                if (bannerText) bannerText.textContent = defaultBannerText;
+            }
+        }
+
+        function showEmailError(msg, retryWithImages) {
+            if (!emailError) return;
+            emailError.textContent = '';
+            var p = document.createElement('p');
+            p.style.margin = '0 0 1rem';
+            p.textContent = msg;
+            var retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'btn btn-outline btn-sm';
+            retryBtn.textContent = 'Retry';
+            retryBtn.addEventListener('click', function() {
+                loadEmailBody(retryWithImages);
+            });
+            emailError.appendChild(p);
+            emailError.appendChild(retryBtn);
+            emailError.style.display = 'block';
+        }
+
+        function updateComposeLinksWithImages() {
+            document.querySelectorAll('a[href*="action=compose"]').forEach(function(a) {
+                var rawHref = a.getAttribute('href');
+                if (!rawHref) return;
+                try {
+                    var u = new URL(rawHref, window.location.href);
+                    u.searchParams.set('images', '1');
+                    a.setAttribute('href', u.pathname + u.search + u.hash);
+                } catch (err) {
+                    if (rawHref.indexOf('images=') === -1) {
+                        a.setAttribute('href', rawHref + (rawHref.indexOf('?') === -1 ? '?' : '&') + 'images=1');
+                    }
+                }
+            });
+        }
+
+        function mountNewEmailFrame(html, mySeq, showImages) {
+            var nextFrame = createSandboxedFrame('email-frame', 'wm-email-frame', 'Email content');
+            nextFrame.style.display = 'none';
+            var revealed = false;
+
+            function finalizeMount() {
+                if (revealed) return;
+                revealed = true;
+                if (mySeq !== bodyLoadSeq) {
+                    if (nextFrame.parentNode) nextFrame.parentNode.removeChild(nextFrame);
+                    return;
+                }
+                if (emailFrame && emailFrame !== nextFrame && emailFrame.parentNode) {
+                    emailFrame.parentNode.removeChild(emailFrame);
+                }
+                emailFrame = nextFrame;
+                emailFrame.style.display = 'block';
+                if (emailLoading) emailLoading.style.display = 'none';
+                if (emailError) emailError.style.display = 'none';
+                currentBodyImages = !!showImages;
+                if (showImages) {
+                    if (banner) banner.style.display = 'none';
+                    updateComposeLinksWithImages();
+                } else {
+                    setShowImagesState(false, null);
+                }
+            }
+
+            nextFrame.addEventListener('load', finalizeMount, { once: true });
+            // Insert before loading finishes so the browser creates a fresh browsing context & CSP
+            if (emailContainer) {
+                if (emailFrame && emailFrame.parentNode === emailContainer) {
+                    emailContainer.insertBefore(nextFrame, emailFrame);
+                } else if (emailError && emailError.parentNode === emailContainer) {
+                    emailContainer.insertBefore(nextFrame, emailError);
+                } else {
+                    emailContainer.appendChild(nextFrame);
+                }
+            }
+            nextFrame.srcdoc = applyThemeToEmailHtml(html, getResolvedTheme());
+            // Fallback in case a browser omits load event on srcdoc replacement
+            setTimeout(finalizeMount, 600);
+        }
+
         function loadEmailBody(showImages) {
-            var url = '?action=email_body&folder=<?= $folderEnc ?>&msg=<?= $msgNo ?>&images=' + (showImages ? '1' : '0') + <?= json_encode($accountParam) ?>;
+            var mySeq = ++bodyLoadSeq;
+            if (bodyLoadAbort && typeof bodyLoadAbort.abort === 'function') {
+                bodyLoadAbort.abort();
+            }
+            bodyLoadAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
 
-            if (emailLoading) emailLoading.style.display = 'flex';
+            var url = '?action=email_body&folder=' + <?= json_encode(rawurlencode($folder)) ?>
+                + '&msg=<?= (int) $msgNo ?>'
+                + '&images=' + (showImages ? '1' : '0')
+                + <?= json_encode($accountParam) ?>;
+
             if (emailError) emailError.style.display = 'none';
-            emailFrame.style.display = 'none';
+            if (showImages) {
+                setShowImagesState(true, null);
+            }
+            // Only show the full loading spinner when we do not yet have rendered content
+            if (lastEmailHtml === null) {
+                if (emailLoading) emailLoading.style.display = 'flex';
+                if (emailFrame) emailFrame.style.display = 'none';
+            }
 
-            fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            var fetchOpts = {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+                cache: 'no-store'
+            };
+            if (bodyLoadAbort) {
+                fetchOpts.signal = bodyLoadAbort.signal;
+            }
+
+            fetch(url, fetchOpts)
                 .then(function(r) {
                     if (!r.ok) throw new Error('HTTP ' + r.status);
                     return r.text();
                 })
                 .then(function(html) {
+                    if (mySeq !== bodyLoadSeq) return;
+                    if (!html || !html.trim()) {
+                        throw new Error('Empty body');
+                    }
                     lastEmailHtml = html;
-                    emailFrame.srcdoc = applyThemeToEmailHtml(html, getResolvedTheme());
-                    if (emailLoading) emailLoading.style.display = 'none';
-                    emailFrame.style.display = 'block';
+                    mountNewEmailFrame(html, mySeq, showImages);
                 })
-                .catch(function() {
+                .catch(function(err) {
+                    if (err && err.name === 'AbortError') return;
+                    if (mySeq !== bodyLoadSeq) return;
                     if (emailLoading) emailLoading.style.display = 'none';
-                    emailFrame.style.display = 'none';
-                    if (emailError) {
-                        emailError.textContent = 'Failed to load message content.';
-                        emailError.style.display = 'block';
+
+                    if (showImages && lastEmailHtml !== null && emailFrame) {
+                        // Keep the already loaded message visible and allow retrying images cleanly
+                        emailFrame.style.display = 'block';
+                        if (banner) banner.style.display = 'flex';
+                        setShowImagesState(false, 'Could not load external images. Please try again.');
+                    } else {
+                        if (emailFrame) emailFrame.style.display = 'none';
+                        setShowImagesState(false, null);
+                        showEmailError('Failed to load message content.', showImages);
                     }
                 });
         }
@@ -576,18 +722,10 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
         loadEmailBody(false);
 
         // Image protection button
-        var showImagesBtn = document.getElementById('show-images-btn');
-        var banner = document.getElementById('img-protection-banner');
         if (showImagesBtn) {
             showImagesBtn.addEventListener('click', function() {
+                if (currentBodyImages || showImagesBtn.disabled) return;
                 loadEmailBody(true);
-                if (banner) banner.style.display = 'none';
-                // Update reply links to allow images in the quote if they were accepted here
-                document.querySelectorAll('a[href*="action=compose"]').forEach(function(a) {
-                    if (!a.href.includes('&images=')) {
-                        a.href += '&images=1';
-                    }
-                });
             });
         }
     }
@@ -622,6 +760,8 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
     var currentEmlCoreParams = '';
     var currentEmlExtraUni = '';
     var currentEmlImagesAllowed = false;
+    var emlImagesSeq = 0;
+    var emlImagesAbort = null;
 
     // Reply / Reply all / Forward links: remote images are only kept in the quoted body
     // when the user explicitly accepted them (same behaviour as the normal message view).
@@ -644,25 +784,49 @@ if (!empty($authStatus['has_auth']) && in_array($authStatus['banner_level'] ?? '
     if (emlShowImagesBtn) {
         emlShowImagesBtn.addEventListener('click', function() {
             if (!currentEmlBaseParams || !activeEmlFrame) return;
-            var frame = activeEmlFrame;
+            var prevFrame = activeEmlFrame;
+            var myEmlSeq = ++emlImagesSeq;
+            if (emlImagesAbort && typeof emlImagesAbort.abort === 'function') {
+                emlImagesAbort.abort();
+            }
+            emlImagesAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+
             emlShowImagesBtn.disabled = true;
             emlShowImagesBtn.textContent = 'Loading…';
-            fetch('?action=preview_eml&' + currentEmlBaseParams + '&json=1&images=1', {
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+
+            var fetchOpts = {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+                cache: 'no-store'
+            };
+            if (emlImagesAbort) {
+                fetchOpts.signal = emlImagesAbort.signal;
+            }
+
+            fetch('?action=preview_eml&' + currentEmlBaseParams + '&json=1&images=1', fetchOpts)
+            .then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
             })
-            .then(function(r) { return r.json(); })
             .then(function(res) {
+                if (myEmlSeq !== emlImagesSeq) return;
                 if (!res.ok || !res.eml || !res.eml.body_html) throw new Error('load failed');
-                if (frame !== activeEmlFrame) return; // another .eml was opened meanwhile
+                if (prevFrame !== activeEmlFrame || !prevFrame.parentNode) return; // another .eml was opened meanwhile
+
                 lastEmlHtml = String(res.eml.body_html);
-                frame.srcdoc = applyThemeToEmailHtml(lastEmlHtml, getResolvedTheme());
+                var freshFrame = createSandboxedFrame('', 'wm-eml-modal-frame', 'Attached email preview');
+                freshFrame.srcdoc = applyThemeToEmailHtml(lastEmlHtml, getResolvedTheme());
+                prevFrame.parentNode.replaceChild(freshFrame, prevFrame);
+                activeEmlFrame = freshFrame;
                 currentEmlImagesAllowed = true;
                 updateEmlComposeLinks();
                 setEmlImgBanner(false);
             })
-            .catch(function() {
+            .catch(function(err) {
+                if (err && err.name === 'AbortError') return;
+                if (myEmlSeq !== emlImagesSeq) return;
                 emlShowImagesBtn.disabled = false;
-                emlShowImagesBtn.textContent = 'Show images';
+                emlShowImagesBtn.textContent = 'Retry images';
             });
         });
     }

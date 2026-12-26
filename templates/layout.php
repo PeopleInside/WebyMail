@@ -64,6 +64,62 @@
     <?php if (!empty($extraHead)) echo $extraHead; ?>
 </head>
 <body>
+<!-- Relaxing blue fluid pre-loader -->
+<div id="wm-preloader" class="wm-preloader" role="status" aria-live="polite" aria-label="Loading WebyMail">
+    <div class="wm-fluid-loader" aria-hidden="true">
+        <span class="wm-fluid-halo"></span>
+        <span class="wm-fluid-halo-delay"></span>
+        <span class="wm-fluid-dot"></span>
+    </div>
+    <div class="wm-preloader-title">Weby<span>Mail</span></div>
+    <div class="wm-preloader-sub">Loading your mailbox…</div>
+</div>
+<script nonce="<?= $cspNonce ?>">
+(function() {
+    var el = document.getElementById('wm-preloader');
+    if (!el) return;
+    var hidden = false;
+    var startedAt = Date.now();
+    var hide = function() {
+        if (hidden) return;
+        hidden = true;
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var elapsed = Date.now() - startedAt;
+        var wait = reduced ? 0 : Math.max(0, 180 - elapsed);
+        setTimeout(function() {
+            el.classList.add('is-hidden');
+            setTimeout(function() {
+                el.style.display = 'none';
+                el.setAttribute('aria-hidden', 'true');
+            }, reduced ? 0 : 400);
+        }, wait);
+    };
+    var show = function(label) {
+        hidden = false;
+        var sub = el.querySelector('.wm-preloader-sub');
+        if (sub && label) sub.textContent = label;
+        el.style.display = 'flex';
+        el.removeAttribute('aria-hidden');
+        requestAnimationFrame(function() {
+            el.classList.remove('is-hidden');
+        });
+    };
+    window.wmHidePreloader = hide;
+    window.wmShowPreloader = show;
+    if (document.readyState === 'complete') {
+        hide();
+    } else {
+        document.addEventListener('DOMContentLoaded', function() {
+            setTimeout(hide, 120);
+        }, { once: true });
+        window.addEventListener('load', hide, { once: true });
+        setTimeout(hide, 1800);
+    }
+    window.addEventListener('pageshow', function(ev) {
+        if (ev.persisted) hide();
+    });
+})();
+</script>
 <?php if (!empty($setupBanner)): ?>
     <div class="wm-setup-banner">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:.4rem"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -123,7 +179,7 @@
         <div style="position:relative;margin-left:auto;flex-shrink:0">
             <button class="btn-ghost btn" style="color:rgba(255,255,255,.85);gap:.5rem" id="user-menu-btn">
                 <div class="wm-account-avatar" style="width:28px;height:28px;font-size:.75rem">
-                    <?= strtoupper(substr($activeLabel ?: $activeEmail ?: 'U', 0, 1)) ?>
+                    <?= htmlspecialchars(mb_strtoupper(mb_substr((string) ($activeLabel ?: $activeEmail ?: 'U'), 0, 1, 'UTF-8'), 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>
                 </div>
                 <span class="wm-user-email" style="font-size:.82rem">
                     <?= htmlspecialchars($activeEmail ?: $activeLabel) ?>
@@ -145,7 +201,7 @@
                 <button type="button" data-switch-account="<?= (int)$acc['id'] ?>"
                         style="display:flex;width:100%;align-items:center;gap:.6rem;padding:.55rem 1rem;font-size:.85rem;background:none;border:none;color:var(--wm-text);text-align:left;cursor:pointer">
                     <div class="wm-account-avatar" style="width:28px;height:28px;font-size:.75rem;flex-shrink:0">
-                        <?= strtoupper(substr($acc['label'] ?: $acc['email'], 0, 1)) ?>
+                        <?= htmlspecialchars(mb_strtoupper(mb_substr((string) ($acc['label'] ?: $acc['email']), 0, 1, 'UTF-8'), 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>
                     </div>
                     <div style="flex:1;display:flex;flex-direction:column;min-width:0">
                         <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><?= htmlspecialchars($acc['label'] ?: $acc['email']) ?></span>
@@ -457,6 +513,16 @@
         <?php endif; ?>
         <?= $content ?? '' ?>
     </main>
+
+    <!-- Section loader overlay (outside <main> so it persists across partial swaps) -->
+    <div id="wm-section-loader" class="wm-section-loader" role="status" aria-live="polite" aria-hidden="true">
+        <div class="wm-fluid-loader is-sm" aria-hidden="true">
+            <span class="wm-fluid-halo"></span>
+            <span class="wm-fluid-halo-delay"></span>
+            <span class="wm-fluid-dot"></span>
+        </div>
+        <span id="wm-section-loader-label" class="wm-section-loader-label">Loading…</span>
+    </div>
 </div>
 
 <!-- Hidden elements (outside grid shell) -->
@@ -1456,6 +1522,68 @@ document.addEventListener('click', function() {
     });
 })();
 </script>
+
+<?php
+$undoBatch = (!empty($activeUndoBatch) && is_array($activeUndoBatch)) ? $activeUndoBatch : null;
+$undoRemSec = $undoBatch ? max(1, min(60, (int) ($undoBatch['remaining_sec'] ?? 60))) : 60;
+$undoCount = $undoBatch ? (int) ($undoBatch['count'] ?? 0) : 0;
+$undoLabel = $undoBatch ? (string) ($undoBatch['source_label'] ?? $undoBatch['source_folder'] ?? '') : '';
+$undoFolder = $undoBatch ? (string) ($undoBatch['source_folder'] ?? '') : '';
+$undoDestFolder = $undoBatch ? (string) ($undoBatch['dest_folder'] ?? 'Trash') : 'Trash';
+$undoDestLabel = $undoBatch ? (string) ($undoBatch['dest_label'] ?? $undoDestFolder) : 'Trash';
+$undoActionType = $undoBatch ? (($undoBatch['action_type'] ?? 'trash') === 'move' ? 'move' : 'trash') : 'trash';
+$undoToken = $undoBatch ? (string) ($undoBatch['token'] ?? '') : '';
+$undoExpiresAt = $undoBatch ? (int) ($undoBatch['expires_at'] ?? 0) : 0;
+?>
+<?php if (!empty($shellLayout)): ?>
+<!-- 60-second floating bottom Undo banner -->
+<div id="wm-undo-banner"
+     class="wm-undo-banner"
+     role="status"
+     aria-live="polite"
+     <?= $undoBatch ? '' : 'hidden' ?>
+     data-token="<?= htmlspecialchars($undoToken, ENT_QUOTES, 'UTF-8') ?>"
+     data-action-type="<?= htmlspecialchars($undoActionType, ENT_QUOTES, 'UTF-8') ?>"
+     data-expires-at="<?= $undoExpiresAt ?>"
+     data-remaining-sec="<?= $undoRemSec ?>"
+     data-source-folder="<?= htmlspecialchars($undoFolder, ENT_QUOTES, 'UTF-8') ?>"
+     data-source-label="<?= htmlspecialchars($undoLabel, ENT_QUOTES, 'UTF-8') ?>"
+     data-dest-folder="<?= htmlspecialchars($undoDestFolder, ENT_QUOTES, 'UTF-8') ?>"
+     data-dest-label="<?= htmlspecialchars($undoDestLabel, ENT_QUOTES, 'UTF-8') ?>"
+     data-count="<?= $undoCount ?>">
+    <div class="wm-undo-banner-inner">
+        <div class="wm-undo-banner-text">
+            <div id="wm-undo-banner-title" class="wm-undo-banner-title">
+                <?php if ($undoBatch): ?>
+                    Moved <?= $undoCount ?> <?= $undoCount === 1 ? 'message' : 'messages' ?> from <?= htmlspecialchars($undoLabel, ENT_QUOTES, 'UTF-8') ?> to <?= htmlspecialchars($undoDestLabel ?: 'Trash', ENT_QUOTES, 'UTF-8') ?>
+                <?php endif; ?>
+            </div>
+            <div id="wm-undo-banner-meta" class="wm-undo-banner-meta">
+                Undo available for <span id="wm-undo-countdown"><?= sprintf('00:%02d', $undoRemSec) ?></span>
+            </div>
+        </div>
+        <div class="wm-undo-banner-actions">
+            <button type="button" id="wm-undo-action-btn" class="wm-undo-btn">Undo</button>
+            <button type="button" id="wm-undo-dismiss-btn" class="wm-undo-dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+    </div>
+    <div class="wm-undo-progress" aria-hidden="true">
+        <div id="wm-undo-progress-bar" class="wm-undo-progress-bar" style="animation-duration: <?= $undoRemSec ?>s"></div>
+    </div>
+</div>
+
+<!-- In-app confirmation dialog (replaces native browser confirm()) -->
+<div id="wm-confirm-overlay" class="wm-confirm-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="wm-confirm-title">
+    <div class="wm-confirm-card">
+        <h3 id="wm-confirm-title" class="wm-confirm-title">Confirm action</h3>
+        <p id="wm-confirm-message" class="wm-confirm-message"></p>
+        <div class="wm-confirm-actions">
+            <button type="button" id="wm-confirm-cancel" class="btn btn-outline btn-sm">Cancel</button>
+            <button type="button" id="wm-confirm-ok" class="btn btn-danger btn-sm">Confirm</button>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php if (!empty($extraScripts)) echo $extraScripts; ?>
 </body>

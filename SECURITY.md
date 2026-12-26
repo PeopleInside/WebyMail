@@ -7,6 +7,12 @@ You can use the live chat or the ticket system.
 
 ## Security Fixes
 
+### 3.6.4
+- **Open-redirect & header-injection hardening.** Stripped CR/LF characters inside `redirect()` and routed referer-based redirects through `safeRedirectBack()` to keep post-action navigation strictly same-origin.
+- **CSP nonce & legacy header hardening.** Switched CSP nonce generation to `random_bytes(16)` and set `X-XSS-Protection: 0` in line with modern browser security guidance.
+- **Show images & read-only IMAP isolation.** Swapped in a fresh sandboxed `<iframe>` (`allow-popups allow-popups-to-escape-sandbox`, `referrerpolicy="no-referrer"`) when reloading a message or `.eml` preview with external images allowed, ensured `email_body` sends `Cache-Control: no-store`, and closed read-only IMAP connections with `disconnect(false)` (no `CL_EXPUNGE`) to prevent sequence-number shifts.
+- **PHP 8.6 readiness.** Replaced `$http_response_header` with `http_get_last_response_headers()` (with fallback) in `Config.php` and `AbuseReport.php`, and removed deprecated `curl_close()` / `finfo_close()` calls.
+
 ### 3.5.9
 - **Missing `debugErrorMessage()` helper on login/account error paths.** Added `debugErrorMessage()` in `index.php` so failed login attempts, `add_account`, `edit_account`, and `test_credentials` errors safely return generic messages in production (when `debug` is disabled) instead of throwing an undefined-function fatal error.
 - **Database relocation & multi-user privilege hardening.** Restricted `move_database` and `dismiss_db_warning` to the primary administrator (`user_id === 1`), while keeping safe hardening actions (`fix_permissions`, `enable_captcha`) accessible to authenticated users via the security alert banner. `Config::moveDatabase()` now validates target filenames (`.db`, `.sqlite`, `.sqlite3`), strips control characters, and refuses paths inside the webroot.

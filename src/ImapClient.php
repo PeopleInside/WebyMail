@@ -60,10 +60,10 @@ class ImapClient
         $this->conn = $conn;
     }
 
-    public function disconnect(): void
+    public function disconnect(bool $expunge = true): void
     {
         if ($this->conn !== false) {
-            imap_close($this->conn, CL_EXPUNGE);
+            imap_close($this->conn, $expunge ? CL_EXPUNGE : 0);
             $this->conn = false;
         }
     }
@@ -359,6 +359,59 @@ class ImapClient
         // Mark all messages for deletion
         imap_delete($this->conn, '1:*');
         return imap_expunge($this->conn);
+    }
+
+    public function getAllUids(string $folder): array
+    {
+        $this->reopenFolder($folder);
+        $raw = @imap_search($this->conn, 'ALL', SE_UID);
+        @imap_errors();
+        if (!is_array($raw)) {
+            return [];
+        }
+        $uids = array_values(array_filter(array_map('intval', $raw), static fn(int $u): bool => $u > 0));
+        sort($uids, SORT_NUMERIC);
+        return $uids;
+    }
+
+    public function getUidValidity(string $folder): int
+    {
+        $this->assertConnected();
+        $status = @imap_status($this->conn, $this->host . mb_convert_encoding($folder, 'UTF7-IMAP', 'UTF-8'), SA_UIDVALIDITY);
+        @imap_errors();
+        return $status ? (int) ($status->uidvalidity ?? 0) : 0;
+    }
+
+    public function moveMessagesByUids(string $folder, array $uids, string $dest): int
+    {
+        $cleanUids = array_values(array_unique(array_filter(array_map('intval', $uids), static fn(int $u): bool => $u > 0)));
+        if (empty($cleanUids)) {
+            return 0;
+        }
+        $this->reopenFolder($folder);
+        $destRaw = mb_convert_encoding($dest, 'UTF7-IMAP', 'UTF-8');
+        $movedCount = 0;
+        foreach (array_chunk($cleanUids, 200) as $chunk) {
+            $sequence = implode(',', $chunk);
+            if (@imap_mail_move($this->conn, $sequence, $destRaw, CP_UID)) {
+                $movedCount += count($chunk);
+            }
+        }
+        if ($movedCount > 0) {
+            @imap_expunge($this->conn);
+        }
+        return $movedCount;
+    }
+
+    public function getMessageUid(string $folder, int $msgNo): int
+    {
+        if ($msgNo <= 0) {
+            return 0;
+        }
+        $this->reopenFolder($folder);
+        $uid = (int) @imap_uid($this->conn, $msgNo);
+        @imap_errors();
+        return max(0, $uid);
     }
 
     public function getUnreadCount(string $folder): int

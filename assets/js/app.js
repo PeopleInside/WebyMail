@@ -194,6 +194,9 @@ function initMailRows() {
             if (sidebar) {
                 try { sessionStorage.setItem('wm_sidebar_scroll_top', String(sidebar.scrollTop)); } catch (err) {}
             }
+            if (typeof SectionLoader !== 'undefined') {
+                SectionLoader.showDelayed('Opening message…', 50);
+            }
             window.location.href = row.dataset.href;
         });
     });
@@ -207,7 +210,9 @@ function initImageProtection() {
     const showBtn = document.getElementById('show-images-btn');
     const frame   = document.getElementById('email-frame');
 
-    if (!banner || !showBtn || !frame) return;
+    // Modern message view handles srcdoc reloading inline in templates/view.php;
+    // only attach the legacy fallback handler when data-src is explicitly provided.
+    if (!banner || !showBtn || !frame || !frame.dataset.src) return;
 
     showBtn.addEventListener('click', () => {
         const src = frame.dataset.src;
@@ -269,8 +274,15 @@ function initAccountSwitcher() {
         btn.dataset.wmBound = '1';
         btn.addEventListener('click', async () => {
             const id = btn.dataset.switchAccount;
-            await apiPost('?action=switch_account', { account_id: id });
-            window.location.href = '?action=inbox';
+            if (typeof SectionLoader !== 'undefined') {
+                SectionLoader.show('Switching account…');
+            }
+            try {
+                await apiPost('?action=switch_account', { account_id: id });
+                window.location.href = '?action=inbox';
+            } catch (err) {
+                if (typeof SectionLoader !== 'undefined') SectionLoader.hide();
+            }
         });
     });
 
@@ -909,6 +921,305 @@ function reloadCurrentMailView() {
     }
 }
 
+/* =============================================================
+   WebyMail 3.6.4: Fluid Section Loader, Confirm Dialog & Undo Banner
+   ============================================================= */
+const SectionLoader = (() => {
+    let delayTimer = null;
+
+    function getEl() {
+        return document.getElementById('wm-section-loader');
+    }
+
+    function setLabel(text) {
+        const label = document.getElementById('wm-section-loader-label');
+        if (label) label.textContent = text || 'Loading…';
+    }
+
+    function show(label) {
+        if (delayTimer) {
+            clearTimeout(delayTimer);
+            delayTimer = null;
+        }
+        const el = getEl();
+        if (!el) return;
+        setLabel(label);
+        el.classList.add('is-active');
+        el.setAttribute('aria-hidden', 'false');
+    }
+
+    function showDelayed(label, delayMs = 110) {
+        if (delayTimer) clearTimeout(delayTimer);
+        delayTimer = setTimeout(() => {
+            delayTimer = null;
+            show(label);
+        }, delayMs);
+    }
+
+    function hide() {
+        if (delayTimer) {
+            clearTimeout(delayTimer);
+            delayTimer = null;
+        }
+        const el = getEl();
+        if (!el) return;
+        el.classList.remove('is-active');
+        el.setAttribute('aria-hidden', 'true');
+    }
+
+    return { show, showDelayed, hide };
+})();
+
+function wmConfirmDialog(title, message, confirmLabel = 'Confirm') {
+    const overlay = document.getElementById('wm-confirm-overlay');
+    const titleEl = document.getElementById('wm-confirm-title');
+    const msgEl = document.getElementById('wm-confirm-message');
+    const cancelBtn = document.getElementById('wm-confirm-cancel');
+    const okBtn = document.getElementById('wm-confirm-ok');
+
+    if (!overlay || !cancelBtn || !okBtn) {
+        return Promise.resolve(true);
+    }
+
+    const previousFocus = document.activeElement;
+    if (titleEl) titleEl.textContent = title || 'Confirm action';
+    if (msgEl) msgEl.textContent = message || '';
+    okBtn.textContent = confirmLabel || 'Confirm';
+    overlay.hidden = false;
+    okBtn.focus();
+
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (accepted) => {
+            if (settled) return;
+            settled = true;
+            overlay.hidden = true;
+            cancelBtn.removeEventListener('click', onCancel);
+            okBtn.removeEventListener('click', onOk);
+            overlay.removeEventListener('click', onBackdrop);
+            document.removeEventListener('keydown', onKeydown);
+            if (previousFocus && typeof previousFocus.focus === 'function') {
+                previousFocus.focus();
+            }
+            resolve(accepted);
+        };
+        const onCancel = () => finish(false);
+        const onOk = () => finish(true);
+        const onBackdrop = (e) => { if (e.target === overlay) finish(false); };
+        const onKeydown = (e) => { if (e.key === 'Escape') finish(false); };
+
+        cancelBtn.addEventListener('click', onCancel);
+        okBtn.addEventListener('click', onOk);
+        overlay.addEventListener('click', onBackdrop);
+        document.addEventListener('keydown', onKeydown);
+    });
+}
+
+function showInlineNotice(type, message) {
+    const mainEl = document.querySelector('main.wm-main');
+    if (!mainEl) return;
+    const existing = document.getElementById('wm-dynamic-flash');
+    if (existing) existing.remove();
+    const div = document.createElement('div');
+    div.id = 'wm-dynamic-flash';
+    div.className = 'alert alert-' + type;
+    div.dataset.dismiss = '5000';
+    div.style.margin = '1rem';
+    div.style.borderRadius = '8px';
+    div.textContent = message;
+    mainEl.prepend(div);
+    if (typeof initAlerts === 'function') initAlerts();
+}
+
+const UndoTrashBanner = (() => {
+    let countdownTimer = null;
+    let activeToken = '';
+    let expiresAtMs = 0;
+
+    function getEls() {
+        return {
+            banner: document.getElementById('wm-undo-banner'),
+            title: document.getElementById('wm-undo-banner-title'),
+            meta: document.getElementById('wm-undo-banner-meta'),
+            countdown: document.getElementById('wm-undo-countdown'),
+            undoBtn: document.getElementById('wm-undo-action-btn'),
+            dismissBtn: document.getElementById('wm-undo-dismiss-btn'),
+            bar: document.getElementById('wm-undo-progress-bar'),
+        };
+    }
+
+    function formatClock(sec) {
+        const s = Math.max(0, Math.ceil(sec));
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return mm + ':' + ss;
+    }
+
+    function clearTimer() {
+        if (countdownTimer) {
+            clearInterval(countdownTimer);
+            countdownTimer = null;
+        }
+    }
+
+    function hide() {
+        clearTimer();
+        activeToken = '';
+        expiresAtMs = 0;
+        const { banner, undoBtn } = getEls();
+        if (banner) {
+            banner.hidden = true;
+            banner.dataset.token = '';
+        }
+        if (undoBtn) {
+            undoBtn.disabled = false;
+            undoBtn.textContent = 'Undo';
+        }
+    }
+
+    function restartProgress(durationSec) {
+        const { bar } = getEls();
+        if (!bar) return;
+        bar.style.animation = 'none';
+        void bar.offsetWidth;
+        bar.style.animation = '';
+        bar.style.animationDuration = Math.max(1, durationSec) + 's';
+    }
+
+    function startCountdown(remainingSec, canUndo) {
+        clearTimer();
+        const { countdown, meta } = getEls();
+        expiresAtMs = Date.now() + Math.max(1, remainingSec) * 1000;
+        if (meta) {
+            if (canUndo) {
+                meta.textContent = 'Undo available for ';
+                const span = document.createElement('span');
+                span.id = 'wm-undo-countdown';
+                span.textContent = formatClock(remainingSec);
+                meta.appendChild(span);
+            } else {
+                meta.textContent = 'Moved to Trash. You can restore them manually from Trash.';
+            }
+        } else if (countdown) {
+            countdown.textContent = formatClock(remainingSec);
+        }
+
+        countdownTimer = setInterval(() => {
+            const left = (expiresAtMs - Date.now()) / 1000;
+            if (left <= 0) {
+                hide();
+                return;
+            }
+            const cdEl = document.getElementById('wm-undo-countdown');
+            if (cdEl) cdEl.textContent = formatClock(left);
+        }, 250);
+    }
+
+    function show(payload) {
+        if (!payload) return;
+        const { banner, title, undoBtn } = getEls();
+        if (!banner) return;
+
+        const count = parseInt(payload.count || 0, 10) || 0;
+        const label = String(payload.source_label || payload.source_folder || 'folder');
+        const destLabel = String(payload.dest_label || payload.dest_folder || 'Trash');
+        const actionType = payload.action_type === 'move' ? 'move' : 'trash';
+        const token = String(payload.token || '');
+        const remainingSec = Math.max(1, Math.min(60, parseInt(payload.remaining_sec || 60, 10) || 60));
+        const canUndo = payload.can_undo !== false && token !== '';
+
+        activeToken = canUndo ? token : '';
+        banner.dataset.token = activeToken;
+        banner.dataset.actionType = actionType;
+        banner.dataset.sourceFolder = String(payload.source_folder || '');
+        banner.dataset.sourceLabel = label;
+        banner.dataset.destFolder = String(payload.dest_folder || 'Trash');
+        banner.dataset.destLabel = destLabel;
+        banner.dataset.count = String(count);
+
+        if (title) {
+            const noun = count === 1 ? 'message' : 'messages';
+            title.textContent = 'Moved ' + count + ' ' + noun + ' from ' + label + ' to ' + destLabel;
+        }
+        if (undoBtn) {
+            undoBtn.hidden = !canUndo;
+            undoBtn.disabled = false;
+            undoBtn.textContent = 'Undo';
+        }
+
+        banner.hidden = false;
+        restartProgress(canUndo ? remainingSec : 8);
+        startCountdown(canUndo ? remainingSec : 8, canUndo);
+    }
+
+    async function triggerUndo() {
+        if (!activeToken) return;
+        const { undoBtn } = getEls();
+        if (undoBtn) {
+            undoBtn.disabled = true;
+            undoBtn.textContent = 'Restoring…';
+        }
+        SectionLoader.show('Restoring messages…');
+        try {
+            const res = await apiPost('?action=undo_move_batch', { token: activeToken });
+            if (res && res.ok) {
+                hide();
+                if (typeof window.wmCheckUnreadNow === 'function') {
+                    window.wmCheckUnreadNow();
+                }
+                const restored = parseInt(res.restored || 0, 10) || 0;
+                const destLabel = String(res.source_label || res.source_folder || 'original folder');
+                if (res.redirect && typeof window.wmNavigatePartial === 'function') {
+                    await window.wmNavigatePartial(res.redirect, { pushHistory: true });
+                } else {
+                    reloadCurrentMailView();
+                }
+                showInlineNotice('success', 'Restored ' + restored + (restored === 1 ? ' message' : ' messages') + ' to ' + destLabel + '.');
+            } else {
+                const errMsg = (res && res.error) ? res.error : 'Could not undo this action.';
+                showInlineNotice('warning', errMsg);
+                if (errMsg.toLowerCase().includes('expired') || errMsg.toLowerCase().includes('no longer')) {
+                    hide();
+                } else if (undoBtn) {
+                    undoBtn.disabled = false;
+                    undoBtn.textContent = 'Undo';
+                }
+            }
+        } catch (err) {
+            showInlineNotice('danger', 'Network error while restoring messages.');
+            if (undoBtn) {
+                undoBtn.disabled = false;
+                undoBtn.textContent = 'Undo';
+            }
+        } finally {
+            SectionLoader.hide();
+        }
+    }
+
+    function init() {
+        const { banner, undoBtn, dismissBtn } = getEls();
+        if (!banner || banner.dataset.wmBound === '1') return;
+        banner.dataset.wmBound = '1';
+
+        undoBtn?.addEventListener('click', triggerUndo);
+        dismissBtn?.addEventListener('click', hide);
+
+        if (!banner.hidden && banner.dataset.token) {
+            const rem = parseInt(banner.dataset.remainingSec || '0', 10) || 0;
+            const computedRem = Math.min(60, Math.max(0, rem));
+            if (computedRem > 0) {
+                activeToken = banner.dataset.token;
+                restartProgress(computedRem);
+                startCountdown(computedRem, true);
+            } else {
+                hide();
+            }
+        }
+    }
+
+    return { init, show, hide };
+})();
+
 function initInboxView() {
     const toolbar = document.getElementById('inbox-toolbar');
     if (!toolbar || toolbar.dataset.wmBound === '1') return;
@@ -918,82 +1229,137 @@ function initInboxView() {
     const isTrash      = toolbar.dataset.isTrash === '1';
     const exportZipUrl = toolbar.dataset.exportZipUrl || ('?action=export_zip&folder=' + encodeURIComponent(folder));
 
-    function bulkAction(action) {
+    async function bulkAction(action) {
         const uids = getSelectedUids();
         if (!uids.length) return;
 
         if (action === 'delete') {
+            const noun = uids.length === 1 ? 'message' : 'messages';
+            const title = isTrash ? 'Delete permanently' : 'Move to Trash';
             const msg = isTrash
-                ? 'Permanently delete selected messages? This cannot be undone.'
-                : 'Move selected messages to Trash?';
-            if (!confirm(msg)) return;
+                ? 'Permanently delete ' + uids.length + ' selected ' + noun + '? This cannot be undone.'
+                : 'Move ' + uids.length + ' selected ' + noun + ' to Trash? You will have 1 minute to undo.';
+            const ok = await wmConfirmDialog(title, msg, isTrash ? 'Delete permanently' : 'Move to Trash');
+            if (!ok) return;
+            SectionLoader.show(isTrash ? 'Deleting messages…' : 'Moving to Trash…');
+        } else {
+            SectionLoader.showDelayed('Updating messages…', 100);
         }
 
-        apiPost('?action=bulk', {
-            action: action,
-            uids:   uids,
-            folder: folder
-        }).then(res => {
-            if (res.ok) {
-                if (res.redirect) window.location.href = res.redirect;
-                else reloadCurrentMailView();
+        try {
+            const res = await apiPost('?action=bulk', {
+                action: action,
+                uids:   uids,
+                folder: folder
+            });
+            if (res && res.ok) {
+                if (res.undo) {
+                    UndoTrashBanner.show(res.undo);
+                }
+                if (typeof window.wmCheckUnreadNow === 'function') {
+                    window.wmCheckUnreadNow();
+                }
+                if (res.redirect && typeof window.wmNavigatePartial === 'function') {
+                    await window.wmNavigatePartial(res.redirect, { pushHistory: true });
+                } else if (res.redirect) {
+                    window.location.href = res.redirect;
+                } else {
+                    reloadCurrentMailView();
+                }
             } else {
-                alert(res.error || 'Action failed.');
+                showInlineNotice('danger', (res && res.error) ? res.error : 'Action failed.');
             }
-        });
+        } catch (err) {
+            showInlineNotice('danger', 'Network error while updating messages.');
+        } finally {
+            SectionLoader.hide();
+        }
     }
 
-    function bulkMove() {
+    async function bulkMove() {
         const uids = getSelectedUids();
         const destination = document.getElementById('bulk-move-destination');
         if (!uids.length) return;
         if (!destination || !destination.value) {
-            alert('Select a destination folder.');
+            showInlineNotice('warning', 'Select a destination folder.');
             return;
         }
-        if (!confirm('Move the selected messages to "' + destination.options[destination.selectedIndex].text + '"?')) {
-            return;
-        }
+        const destText = destination.options[destination.selectedIndex].text;
+        const noun = uids.length === 1 ? 'message' : 'messages';
+        const ok = await wmConfirmDialog(
+            'Move messages',
+            'Move ' + uids.length + ' selected ' + noun + ' to "' + destText + '"? You will have 1 minute to undo.',
+            'Move'
+        );
+        if (!ok) return;
 
-        apiPost('?action=bulk', {
-            action: 'move',
-            uids: uids,
-            folder: folder,
-            destination: destination.value
-        }).then(res => {
-            if (res.ok) {
-                if (res.redirect) window.location.href = res.redirect;
-                else reloadCurrentMailView();
+        SectionLoader.show('Moving messages…');
+        try {
+            const res = await apiPost('?action=bulk', {
+                action: 'move',
+                uids: uids,
+                folder: folder,
+                destination: destination.value
+            });
+            if (res && res.ok) {
+                if (res.undo) {
+                    UndoTrashBanner.show(res.undo);
+                }
+                if (typeof window.wmCheckUnreadNow === 'function') {
+                    window.wmCheckUnreadNow();
+                }
+                if (res.redirect && typeof window.wmNavigatePartial === 'function') {
+                    await window.wmNavigatePartial(res.redirect, { pushHistory: true });
+                } else if (res.redirect) {
+                    window.location.href = res.redirect;
+                } else {
+                    reloadCurrentMailView();
+                }
             } else {
-                alert(res.error || 'Action failed.');
+                showInlineNotice('danger', (res && res.error) ? res.error : 'Action failed.');
             }
-        });
+        } catch (err) {
+            showInlineNotice('danger', 'Network error while moving messages.');
+        } finally {
+            SectionLoader.hide();
+        }
     }
 
-    function bulkCopy() {
+    async function bulkCopy() {
         const uids = getSelectedUids();
         const destination = document.getElementById('bulk-move-destination');
         if (!uids.length) return;
         if (!destination || !destination.value) {
-            alert('Select a destination folder.');
+            showInlineNotice('warning', 'Select a destination folder.');
             return;
         }
-        if (!confirm('Copy the selected messages to "' + destination.options[destination.selectedIndex].text + '"?')) {
-            return;
-        }
+        const destText = destination.options[destination.selectedIndex].text;
+        const ok = await wmConfirmDialog(
+            'Copy messages',
+            'Copy ' + uids.length + ' selected ' + (uids.length === 1 ? 'message' : 'messages') + ' to "' + destText + '"?',
+            'Copy'
+        );
+        if (!ok) return;
 
-        apiPost('?action=bulk', {
-            action: 'copy',
-            uids: uids,
-            folder: folder,
-            destination: destination.value
-        }).then(res => {
-            if (res.ok) {
+        SectionLoader.show('Copying messages…');
+        try {
+            const res = await apiPost('?action=bulk', {
+                action: 'copy',
+                uids: uids,
+                folder: folder,
+                destination: destination.value
+            });
+            if (res && res.ok) {
                 reloadCurrentMailView();
+                showInlineNotice('success', 'Copied to "' + destText + '".');
             } else {
-                alert(res.error || 'Action failed.');
+                showInlineNotice('danger', (res && res.error) ? res.error : 'Action failed.');
             }
-        });
+        } catch (err) {
+            showInlineNotice('danger', 'Network error while copying messages.');
+        } finally {
+            SectionLoader.hide();
+        }
     }
 
     function bulkExport() {
@@ -1025,9 +1391,62 @@ function initInboxView() {
 
     const emptyForm = document.getElementById('empty-folder-form');
     if (emptyForm) {
-        emptyForm.addEventListener('submit', function(e) {
-            if (!confirm('Are you sure you want to permanently empty this folder? All emails will be deleted and this action cannot be undone.')) {
-                e.preventDefault();
+        emptyForm.addEventListener('submit', async function(e) {
+            if (emptyForm.dataset.confirmed === '1') return;
+            e.preventDefault();
+            const ok = await wmConfirmDialog(
+                'Empty folder permanently',
+                'Are you sure you want to permanently empty this folder? All emails will be deleted and this action cannot be undone.',
+                'Empty folder'
+            );
+            if (ok) {
+                emptyForm.dataset.confirmed = '1';
+                SectionLoader.show('Emptying folder…');
+                emptyForm.submit();
+            }
+        });
+    }
+
+    const moveAllTrashForm = document.getElementById('move-all-trash-form');
+    if (moveAllTrashForm) {
+        moveAllTrashForm.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const targetFolder = moveAllTrashForm.querySelector('input[name="folder"]')?.value || folder;
+            const folderLabel = moveAllTrashForm.dataset.folderName || targetFolder;
+            const msgCount = parseInt(moveAllTrashForm.dataset.messageCount || '0', 10) || 0;
+            const countText = msgCount > 0
+                ? 'all ' + msgCount + (msgCount === 1 ? ' message' : ' messages')
+                : 'all messages';
+
+            const confirmed = await wmConfirmDialog(
+                'Move all to Trash',
+                'Move ' + countText + ' from "' + folderLabel + '" to Trash? You will have 1 minute to undo this action.',
+                'Move to Trash'
+            );
+            if (!confirmed) return;
+
+            const submitBtn = moveAllTrashForm.querySelector('button[type="submit"]');
+            if (submitBtn) submitBtn.disabled = true;
+            SectionLoader.show('Moving messages to Trash…');
+
+            try {
+                const res = await apiPost('?action=move_all_to_trash', { folder: targetFolder });
+                if (res && res.ok) {
+                    if (res.undo) {
+                        UndoTrashBanner.show(res.undo);
+                    }
+                    if (typeof window.wmCheckUnreadNow === 'function') {
+                        window.wmCheckUnreadNow();
+                    }
+                    reloadCurrentMailView();
+                } else {
+                    showInlineNotice('danger', (res && res.error) ? res.error : 'Could not move messages to Trash.');
+                }
+            } catch (err) {
+                showInlineNotice('danger', 'Network error while moving messages to Trash.');
+            } finally {
+                if (submitBtn) submitBtn.disabled = false;
+                SectionLoader.hide();
             }
         });
     }
@@ -1048,32 +1467,46 @@ function initUnifiedView() {
         })).filter(item => item.uid > 0 && item.account_id > 0);
     }
 
-    function runUnifiedBulk(action) {
+    async function runUnifiedBulk(action) {
         const items = getSelectedUnifiedItems();
         if (!items.length) return;
 
         if (action === 'delete') {
+            const noun = items.length === 1 ? 'message' : 'messages';
             const msg = isTrash
-                ? 'Permanently delete selected messages? This cannot be undone.'
-                : 'Move selected messages to Trash?';
-            if (!confirm(msg)) return;
+                ? 'Permanently delete ' + items.length + ' selected ' + noun + '? This cannot be undone.'
+                : 'Move ' + items.length + ' selected ' + noun + ' to Trash? You will have 1 minute to undo.';
+            const ok = await wmConfirmDialog(isTrash ? 'Delete permanently' : 'Move to Trash', msg, isTrash ? 'Delete permanently' : 'Move to Trash');
+            if (!ok) return;
+            SectionLoader.show(isTrash ? 'Deleting messages…' : 'Moving to Trash…');
+        } else {
+            SectionLoader.showDelayed('Updating messages…', 100);
         }
 
-        apiPost('?action=unified_bulk', {
-            action: action,
-            items: items
-        }).then(res => {
-            if (res.ok) {
+        try {
+            const res = await apiPost('?action=unified_bulk', {
+                action: action,
+                items: items
+            });
+            if (res && res.ok) {
+                if (res.undo) {
+                    UndoTrashBanner.show(res.undo);
+                }
+                if (typeof window.wmCheckUnreadNow === 'function') {
+                    window.wmCheckUnreadNow();
+                }
                 if (res.errors && res.errors.length) {
-                    alert(res.errors.join('\n'));
+                    showInlineNotice('warning', res.errors.join(' '));
                 }
                 reloadCurrentMailView();
             } else {
-                alert(res.error || 'Action failed.');
+                showInlineNotice('danger', (res && res.error) ? res.error : 'Action failed.');
             }
-        }).catch(() => {
-            alert('Action failed.');
-        });
+        } catch (err) {
+            showInlineNotice('danger', 'Network error while updating messages.');
+        } finally {
+            SectionLoader.hide();
+        }
     }
 
     document.getElementById('unified-bulk-read')?.addEventListener('click', () => runUnifiedBulk('read'));
@@ -1253,6 +1686,7 @@ function initPartialNavigation() {
         const prevMainListScroll = currentMainList ? currentMainList.scrollTop : 0;
 
         mainEl.classList.add('is-loading');
+        SectionLoader.showDelayed('Loading…', 110);
 
         try {
             const response = await fetch(urlObj.pathname + urlObj.search, {
@@ -1283,8 +1717,12 @@ function initPartialNavigation() {
                 return;
             }
 
-            // Swap only the right-hand main pane
+            // Swap only the right-hand main pane with smooth entrance transition
+            mainEl.classList.remove('wm-section-enter');
             mainEl.innerHTML = nextMain.innerHTML;
+            void mainEl.offsetWidth;
+            mainEl.classList.add('wm-section-enter');
+            setTimeout(() => mainEl.classList.remove('wm-section-enter'), 300);
             if (nextDoc.title) {
                 document.title = nextDoc.title;
                 if (typeof window.wmSetBaseTitle === 'function') {
@@ -1378,6 +1816,7 @@ function initPartialNavigation() {
         } finally {
             if (mySeq === navSeq) {
                 mainEl.classList.remove('is-loading');
+                SectionLoader.hide();
             }
         }
     }
@@ -1436,6 +1875,85 @@ function initPartialNavigation() {
 }
 
 /* =============================================================
+   Global click & form-submit pre-loader / section loader
+   ============================================================= */
+function initGlobalNavigationLoader() {
+    if (document.body.dataset.wmGlobalLoaderBound === '1') return;
+    document.body.dataset.wmGlobalLoaderBound = '1';
+
+    function isExportUrl(urlObj) {
+        const action = (urlObj.searchParams.get('action') || '').toLowerCase();
+        return action === 'attachment'
+            || action === 'download_all'
+            || action === 'export_eml'
+            || action === 'export_zip'
+            || action === 'logout_beacon'
+            || action === 'view_eml_raw';
+    }
+
+    function showTransitionLoader(label) {
+        const sectionLoaderEl = document.getElementById('wm-section-loader');
+        if (sectionLoaderEl) {
+            SectionLoader.showDelayed(label, 60);
+        } else if (typeof window.wmShowPreloader === 'function') {
+            window.wmShowPreloader(label);
+        }
+    }
+
+    document.addEventListener('click', (e) => {
+        if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        const link = e.target.closest('a[href]');
+        if (!link) return;
+        if (link.hasAttribute('download') || link.dataset.noLoader === '1') return;
+        const target = (link.getAttribute('target') || '').toLowerCase();
+        if (target && target !== '_self') return;
+
+        const rawHref = (link.getAttribute('href') || '').trim();
+        if (!rawHref || rawHref.startsWith('#') || /^(mailto:|tel:|javascript:|data:|blob:)/i.test(rawHref)) return;
+
+        let urlObj;
+        try {
+            urlObj = new URL(rawHref, window.location.href);
+        } catch (err) {
+            return;
+        }
+        if (urlObj.origin !== window.location.origin) return;
+        if (urlObj.pathname === window.location.pathname && urlObj.search === window.location.search && urlObj.hash) return;
+        if (isExportUrl(urlObj)) return;
+
+        showTransitionLoader('Loading page…');
+    });
+
+    document.addEventListener('submit', (e) => {
+        if (e.defaultPrevented) return;
+        const form = e.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        if (form.dataset.noLoader === '1') return;
+        const target = (form.getAttribute('target') || '').toLowerCase();
+        if (target && target !== '_self') return;
+
+        const submitter = e.submitter || null;
+        const actionAttr = (submitter && submitter.getAttribute('formaction'))
+            || form.getAttribute('action')
+            || window.location.href;
+        try {
+            const urlObj = new URL(actionAttr, window.location.href);
+            if (isExportUrl(urlObj)) return;
+        } catch (err) {}
+
+        showTransitionLoader('Please wait…');
+    });
+
+    // Always clear loaders on browser back/forward cache restore
+    window.addEventListener('pageshow', () => {
+        SectionLoader.hide();
+        if (typeof window.wmHidePreloader === 'function') {
+            window.wmHidePreloader();
+        }
+    });
+}
+
+/* =============================================================
    Bootstrap
    ============================================================= */
 document.addEventListener('DOMContentLoaded', () => {
@@ -1456,7 +1974,12 @@ document.addEventListener('DOMContentLoaded', () => {
     initAutoRefresh();
     initUnreadChecker();
     initCopySanitizer();
+    UndoTrashBanner.init();
+    initGlobalNavigationLoader();
 });
 
 // Expose for inline use
 window.ThemeManager = ThemeManager;
+window.wmSectionLoader = SectionLoader;
+window.wmUndoBanner = UndoTrashBanner;
+window.wmConfirmDialog = wmConfirmDialog;
