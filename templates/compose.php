@@ -21,10 +21,18 @@ $accountParam    = ($currentAccountId > 0 && ($currentAccountId !== $activeSessA
     ? '&account_id=' . $currentAccountId
     : '';
 $unifiedParam    = $fromUnified !== '' ? '&from_unified=' . urlencode($fromUnified) : '';
+$cancelFilter    = (isset($_GET['filter']) && $_GET['filter'] !== '' && $_GET['filter'] !== 'all')
+    ? '&filter=' . urlencode((string) $_GET['filter'])
+    : '';
+$cancelFolder    = (string) ($prefill['draft_folder'] ?? $folder);
 $cancelUrl       = $isReply
-    ? '?action=view&folder=' . urlencode($folder) . '&msg=' . (int)$replyMsg . $accountParam . $unifiedParam
-    : ($fromUnified !== '' ? '?action=unified&ufolder=' . urlencode($fromUnified) : '?action=inbox&folder=' . urlencode($folder));
+    ? '?action=view&folder=' . urlencode($folder) . '&msg=' . (int)$replyMsg . $accountParam . $unifiedParam . $cancelFilter
+    : ($fromUnified !== ''
+        ? '?action=unified&ufolder=' . urlencode($fromUnified) . $cancelFilter
+        : '?action=inbox&folder=' . urlencode($cancelFolder) . $cancelFilter);
 $hasPrefillCc    = !empty($prefill['cc']);
+$hasPrefillBcc   = !empty($prefill['bcc']);
+$hasPrefillReplyTo = !empty($prefill['reply_to']);
 ?>
 
 <div class="wm-compose-wrap" style="height:calc(100dvh - 52px)">
@@ -108,32 +116,33 @@ $hasPrefillCc    = !empty($prefill['cc']);
                 <?php endif; ?>
             <?php endif; ?>
 
-            <div class="wm-compose-field">
-                <label for="to">To</label>
-                <input type="text" id="to" name="to" autocomplete="off"
-                       value="<?= htmlspecialchars($prefill['to'] ?? '') ?>"
-                       placeholder="recipient@example.com">
+            <div class="wm-compose-field wm-compose-field-recipients">
+                <label for="to-chip-input">To</label>
+                <div class="wm-recipient-box" data-recipient-target="to" data-placeholder="recipient@example.com">
+                    <input type="hidden" id="to" name="to" value="<?= htmlspecialchars($prefill['to'] ?? '') ?>">
+                </div>
                 <button type="button" class="btn btn-ghost btn-icon open-contacts" data-target="to" title="Pick from contacts">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
                 </button>
                 <button type="button" id="show-cc"  class="btn btn-ghost btn-sm" style="font-size:.75rem<?= $hasPrefillCc ? ';display:none' : '' ?>">Cc</button>
-                <button type="button" id="show-bcc" class="btn btn-ghost btn-sm" style="font-size:.75rem">Bcc</button>
+                <button type="button" id="show-bcc" class="btn btn-ghost btn-sm" style="font-size:.75rem<?= $hasPrefillBcc ? ';display:none' : '' ?>">Bcc</button>
             </div>
 
-            <div class="wm-compose-field" id="cc-row" style="display:<?= $hasPrefillCc ? 'flex' : 'none' ?>">
-                <label for="cc">Cc</label>
-                <input type="text" id="cc" name="cc" autocomplete="off"
-                       value="<?= htmlspecialchars($prefill['cc'] ?? '') ?>"
-                       placeholder="cc@example.com">
+            <div class="wm-compose-field wm-compose-field-recipients" id="cc-row" style="display:<?= $hasPrefillCc ? 'flex' : 'none' ?>">
+                <label for="cc-chip-input">Cc</label>
+                <div class="wm-recipient-box" data-recipient-target="cc" data-placeholder="cc@example.com">
+                    <input type="hidden" id="cc" name="cc" value="<?= htmlspecialchars($prefill['cc'] ?? '') ?>">
+                </div>
                 <button type="button" class="btn btn-ghost btn-icon open-contacts" data-target="cc" title="Pick from contacts">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
                 </button>
             </div>
 
-            <div class="wm-compose-field" id="bcc-row" style="display:none">
-                <label for="bcc">Bcc</label>
-                <input type="text" id="bcc" name="bcc" autocomplete="off"
-                       placeholder="bcc@example.com">
+            <div class="wm-compose-field wm-compose-field-recipients" id="bcc-row" style="display:<?= $hasPrefillBcc ? 'flex' : 'none' ?>">
+                <label for="bcc-chip-input">Bcc</label>
+                <div class="wm-recipient-box" data-recipient-target="bcc" data-placeholder="bcc@example.com">
+                    <input type="hidden" id="bcc" name="bcc" value="<?= htmlspecialchars($prefill['bcc'] ?? '') ?>">
+                </div>
                 <button type="button" class="btn btn-ghost btn-icon open-contacts" data-target="bcc" title="Pick from contacts">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
                 </button>
@@ -141,11 +150,11 @@ $hasPrefillCc    = !empty($prefill['cc']);
 
             <!-- Reply-To (shown when composing new mail) -->
             <?php if (!$isReply): ?>
-            <div class="wm-compose-field" id="replyto-row" style="display:none">
-                <label for="reply_to">Reply-To</label>
-                <input type="text" id="reply_to" name="reply_to" autocomplete="off"
-                       value="<?= htmlspecialchars($prefill['reply_to'] ?? '') ?>"
-                       placeholder="replies-to@example.com">
+            <div class="wm-compose-field wm-compose-field-recipients" id="replyto-row" style="display:<?= $hasPrefillReplyTo ? 'flex' : 'none' ?>">
+                <label for="reply_to-chip-input">Reply-To</label>
+                <div class="wm-recipient-box" data-recipient-target="reply_to" data-placeholder="replies-to@example.com">
+                    <input type="hidden" id="reply_to" name="reply_to" value="<?= htmlspecialchars($prefill['reply_to'] ?? '') ?>">
+                </div>
             </div>
             <?php endif; ?>
 
@@ -819,11 +828,381 @@ $hasPrefillCc    = !empty($prefill['cc']);
         }
     }, true);
 
+    // ── Thunderbird-style recipient chips (To / Cc / Bcc / Reply-To) ─────────
+    var recipientFields = {};
+
+    function extractEmailPart(token) {
+        var str = String(token || '').trim();
+        var angleMatch = str.match(/<([^<>]+)>/);
+        return (angleMatch ? angleMatch[1] : str).trim();
+    }
+
+    function isValidEmailAddress(token) {
+        var addr = extractEmailPart(token);
+        return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(addr);
+    }
+
+    function isCompleteAddressToken(token) {
+        var str = String(token || '').trim();
+        if (!str) return false;
+        if (/<[^<>@\s]+@[^<>@\s]+\.[^<>@\s]{2,}>\s*$/.test(str)) return true;
+        return isValidEmailAddress(str);
+    }
+
+    function parseRecipientTokens(raw, allowSpaceSplit) {
+        var text = String(raw || '');
+        var tokens = [];
+        var buf = '';
+        var inQuote = false;
+        var angleDepth = 0;
+
+        function pushBuf() {
+            var cleaned = buf.trim().replace(/^[,;\s]+|[,;\s]+$/g, '');
+            if (cleaned) tokens.push(cleaned);
+            buf = '';
+        }
+
+        for (var i = 0; i < text.length; i++) {
+            var ch = text[i];
+            if (ch === '"' && (i === 0 || text[i - 1] !== '\\')) {
+                inQuote = !inQuote;
+                buf += ch;
+                continue;
+            }
+            if (!inQuote) {
+                if (ch === '<') angleDepth++;
+                else if (ch === '>' && angleDepth > 0) angleDepth--;
+
+                if ((ch === ',' || ch === ';' || ch === '\n' || ch === '\r') && angleDepth === 0) {
+                    pushBuf();
+                    continue;
+                }
+
+                if (allowSpaceSplit && (ch === ' ' || ch === '\t') && angleDepth === 0) {
+                    var currentTrim = buf.trim();
+                    if (isCompleteAddressToken(currentTrim)) {
+                        pushBuf();
+                        continue;
+                    }
+                    // Also split when the next chunk looks like an email address and current buffer contains '@'
+                    if (currentTrim.indexOf('@') !== -1) {
+                        var rest = text.slice(i + 1).trimStart();
+                        var nextWord = rest.split(/[\s,;]/)[0] || '';
+                        if (nextWord.indexOf('@') !== -1) {
+                            pushBuf();
+                            continue;
+                        }
+                    }
+                }
+            }
+            buf += ch;
+        }
+        pushBuf();
+        return tokens;
+    }
+
+    function initRecipientBox(box) {
+        var targetId = box.dataset.recipientTarget;
+        var hiddenInput = document.getElementById(targetId);
+        if (!hiddenInput) return null;
+
+        var chips = [];
+        var editingIndex = -1;
+        var isInternalSync = false;
+
+        var chipsWrap = document.createElement('div');
+        chipsWrap.className = 'wm-recipient-chips';
+        box.insertBefore(chipsWrap, hiddenInput);
+
+        var entryInput = document.createElement('input');
+        entryInput.type = 'text';
+        entryInput.id = targetId + '-chip-input';
+        entryInput.className = 'wm-recipient-input';
+        entryInput.autocomplete = 'off';
+        entryInput.spellcheck = false;
+        entryInput.placeholder = box.dataset.placeholder || 'name@example.com';
+        chipsWrap.appendChild(entryInput);
+
+        function updatePlaceholder() {
+            entryInput.placeholder = chips.length === 0 ? (box.dataset.placeholder || 'name@example.com') : '';
+        }
+
+        function syncHidden(emitInput) {
+            isInternalSync = true;
+            hiddenInput.value = chips.join(', ');
+            if (emitInput) {
+                hiddenInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            isInternalSync = false;
+            if (hiddenInput.value.trim()) {
+                box.classList.remove('is-error');
+            }
+            updatePlaceholder();
+        }
+
+        function addTokens(rawList, insertAt) {
+            var added = false;
+            var pos = (typeof insertAt === 'number' && insertAt >= 0) ? insertAt : chips.length;
+            rawList.forEach(function(item) {
+                var val = String(item || '').trim();
+                if (!val) return;
+                chips.splice(pos, 0, val);
+                pos++;
+                added = true;
+            });
+            if (added) {
+                renderChips();
+                syncHidden(true);
+            }
+            return added;
+        }
+
+        function finishInlineEdit(index, editInput, shouldSave) {
+            if (editingIndex !== index) return;
+            editingIndex = -1;
+            if (shouldSave) {
+                var val = editInput.value.trim();
+                if (!val) {
+                    chips.splice(index, 1);
+                } else {
+                    var parts = parseRecipientTokens(val, true);
+                    if (parts.length > 0) {
+                        Array.prototype.splice.apply(chips, [index, 1].concat(parts));
+                    } else {
+                        chips[index] = val;
+                    }
+                }
+            }
+            renderChips();
+            syncHidden(true);
+        }
+
+        function startInlineEdit(index) {
+            if (index < 0 || index >= chips.length) return;
+            editingIndex = index;
+            renderChips();
+        }
+
+        function renderChips() {
+            chipsWrap.querySelectorAll('.wm-recipient-chip, .wm-recipient-chip-edit').forEach(function(node) {
+                node.remove();
+            });
+
+            chips.forEach(function(val, idx) {
+                if (idx === editingIndex) {
+                    var editEl = document.createElement('input');
+                    editEl.type = 'text';
+                    editEl.className = 'wm-recipient-chip-edit';
+                    editEl.value = val;
+                    editEl.autocomplete = 'off';
+                    editEl.spellcheck = false;
+                    editEl.size = Math.max(10, Math.min(44, val.length + 2));
+
+                    var done = false;
+                    function commit(save) {
+                        if (done) return;
+                        done = true;
+                        finishInlineEdit(idx, editEl, save);
+                        entryInput.focus();
+                    }
+
+                    editEl.addEventListener('input', function() {
+                        editEl.size = Math.max(10, Math.min(44, editEl.value.length + 2));
+                    });
+                    editEl.addEventListener('keydown', function(e) {
+                        if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                            e.preventDefault();
+                            commit(true);
+                        } else if (e.key === ' ') {
+                            if (isCompleteAddressToken(editEl.value)) {
+                                e.preventDefault();
+                                commit(true);
+                            }
+                        } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            commit(false);
+                        }
+                    });
+                    editEl.addEventListener('blur', function() {
+                        if (done) return;
+                        done = true;
+                        finishInlineEdit(idx, editEl, true);
+                    });
+
+                    chipsWrap.insertBefore(editEl, entryInput);
+                    requestAnimationFrame(function() {
+                        editEl.focus();
+                        editEl.select();
+                    });
+                    return;
+                }
+
+                var chip = document.createElement('span');
+                chip.className = 'wm-recipient-chip' + (isValidEmailAddress(val) ? '' : ' is-invalid');
+                chip.title = isValidEmailAddress(val)
+                    ? 'Click to edit: ' + val
+                    : 'Invalid email address — click to edit';
+
+                var label = document.createElement('span');
+                label.className = 'wm-recipient-chip-label';
+                label.textContent = val;
+                label.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    startInlineEdit(idx);
+                });
+                chip.appendChild(label);
+
+                var removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'wm-recipient-chip-remove';
+                removeBtn.setAttribute('aria-label', 'Remove ' + val);
+                removeBtn.title = 'Remove';
+                removeBtn.textContent = '×';
+                removeBtn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    chips.splice(idx, 1);
+                    renderChips();
+                    syncHidden(true);
+                    entryInput.focus();
+                });
+                chip.appendChild(removeBtn);
+
+                chipsWrap.insertBefore(chip, entryInput);
+            });
+
+            updatePlaceholder();
+        }
+
+        function commitPending(allowSpaceSplit) {
+            var pending = entryInput.value;
+            if (!pending || !pending.trim()) {
+                entryInput.value = '';
+                return false;
+            }
+            var parts = parseRecipientTokens(pending, allowSpaceSplit !== false);
+            entryInput.value = '';
+            return addTokens(parts);
+        }
+
+        function syncFromHidden() {
+            if (isInternalSync) return;
+            chips = parseRecipientTokens(hiddenInput.value, true);
+            editingIndex = -1;
+            renderChips();
+            updatePlaceholder();
+        }
+
+        box.addEventListener('click', function(e) {
+            if (e.target === box || e.target === chipsWrap) {
+                entryInput.focus();
+            }
+        });
+
+        entryInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                if (entryInput.value.trim()) {
+                    e.preventDefault();
+                    commitPending(true);
+                } else if (e.key === ',' || e.key === ';') {
+                    e.preventDefault();
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                }
+            } else if (e.key === ' ') {
+                var val = entryInput.value;
+                if (val.trim() && isCompleteAddressToken(val)) {
+                    e.preventDefault();
+                    commitPending(true);
+                }
+            } else if (e.key === 'Backspace' && entryInput.value === '' && chips.length > 0) {
+                e.preventDefault();
+                chips.pop();
+                renderChips();
+                syncHidden(true);
+            }
+        });
+
+        entryInput.addEventListener('input', function() {
+            var val = entryInput.value;
+            if (/[,\n\r;]/.test(val)) {
+                var parts = parseRecipientTokens(val, true);
+                var endsWithDelim = /[,\n\r;]\s*$/.test(val);
+                if (endsWithDelim) {
+                    entryInput.value = '';
+                    addTokens(parts);
+                } else if (parts.length > 1) {
+                    var last = parts.pop();
+                    entryInput.value = last;
+                    addTokens(parts);
+                }
+                return;
+            }
+            // If user typed space between two email addresses (e.g., "a@b.com c@d.com")
+            if (/\s/.test(val)) {
+                var spaceParts = parseRecipientTokens(val, true);
+                if (spaceParts.length > 1) {
+                    var tail = spaceParts.pop();
+                    addTokens(spaceParts);
+                    entryInput.value = /\s$/.test(val) && isCompleteAddressToken(tail) ? (addTokens([tail]), '') : tail;
+                }
+            }
+        });
+
+        entryInput.addEventListener('paste', function(e) {
+            var pasted = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+            if (!pasted) return;
+            var parts = parseRecipientTokens(pasted, true);
+            if (parts.length > 1 || (parts.length === 1 && isCompleteAddressToken(parts[0]))) {
+                e.preventDefault();
+                if (entryInput.value.trim()) {
+                    commitPending(true);
+                }
+                addTokens(parts);
+            }
+        });
+
+        entryInput.addEventListener('blur', function() {
+            if (entryInput.value.trim()) {
+                commitPending(true);
+            }
+        });
+
+        // External updates (e.g., Contacts picker sets hiddenInput.value and dispatches input)
+        hiddenInput.addEventListener('input', syncFromHidden);
+
+        // Initial parse (supports new compose, replies, forwards, AND editing drafts!)
+        chips = parseRecipientTokens(hiddenInput.value, true);
+        renderChips();
+        syncHidden(false);
+
+        return {
+            commitPending: function() { commitPending(true); },
+            syncFromHidden: syncFromHidden,
+            focus: function() { entryInput.focus(); },
+            setError: function(flag) { box.classList.toggle('is-error', !!flag); }
+        };
+    }
+
+    document.querySelectorAll('.wm-recipient-box[data-recipient-target]').forEach(function(box) {
+        var api = initRecipientBox(box);
+        if (api) {
+            recipientFields[box.dataset.recipientTarget] = api;
+        }
+    });
+    window.wmRecipientFields = recipientFields;
+
+    function commitAllRecipients() {
+        Object.keys(recipientFields).forEach(function(key) {
+            recipientFields[key].commitPending();
+        });
+    }
+
     // Require "to" field only when actually sending (not saving draft)
     var toField = document.getElementById('to');
     var subjectField = document.getElementById('subject');
-    
+
     form.addEventListener('submit', function(e) {
+        commitAllRecipients();
         // Sync source editor back to visual editor if in source mode
         var sourceEditor = document.getElementById('source-editor');
         if (sourceEditor && sourceEditor.style.display !== 'none') {
@@ -831,10 +1210,14 @@ $hasPrefillCc    = !empty($prefill['cc']);
         }
         hidden.value = editorEl.innerHTML;
         var isSaveDraft = (e.submitter && e.submitter.name === 'save_draft');
-        
+
         if (!isSaveDraft) {
             if (toField && !toField.value.trim()) {
-                toField.required = true;
+                e.preventDefault();
+                if (recipientFields.to) {
+                    recipientFields.to.setError(true);
+                    recipientFields.to.focus();
+                }
                 return;
             }
             if (subjectField && !subjectField.value.trim()) {
@@ -844,10 +1227,6 @@ $hasPrefillCc    = !empty($prefill['cc']);
                     return;
                 }
             }
-        }
-        
-        if (toField) {
-            toField.required = !isSaveDraft;
         }
     });
 
@@ -971,18 +1350,20 @@ $hasPrefillCc    = !empty($prefill['cc']);
 
     async function saveDraft(isAuto = false) {
         if (isAuto && !isDirty) return;
-        
+
+        commitAllRecipients();
+
         // Sync source editor if needed
         var sourceEditor = document.getElementById('source-editor');
         if (sourceEditor && sourceEditor.style.display !== 'none') {
             editorEl.innerHTML = sourceEditor.value;
         }
-        
+
         // Ensure hidden field is updated
         if (hidden) {
             hidden.value = editorEl.innerHTML;
         }
-        
+
         var formData = new FormData(form);
         formData.append('save_draft', '1');
         formData.append('ajax', '1');

@@ -170,7 +170,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $finfo = @finfo_open(FILEINFO_MIME_TYPE);
                     if ($finfo) {
                         $mime = strtolower((string) @finfo_file($finfo, $tmpFile));
-                        @finfo_close($finfo);
                     }
                 }
                 if ($ext === 'png') {

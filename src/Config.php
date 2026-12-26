@@ -6,7 +6,7 @@ declare(strict_types=1);
  */
 class Config
 {
-    public const VERSION = '3.6.3';
+    public const VERSION = '3.6.4';
     public const UPDATE_URL = 'https://github.com/PeopleInside/WebyMail/releases/latest';
     public const THEMES = ['system', 'light', 'dark'];
     private static ?array $data = null;
@@ -416,10 +416,13 @@ class Config
                 $context
             );
 
-            // Determine HTTP status from response headers
+            // Determine HTTP status from response headers (PHP 8.5+ compatible)
             $httpStatus = 0;
-            if (!empty($http_response_header) && is_array($http_response_header)) {
-                if (preg_match('#HTTP/[\d.]+ (\d{3})#', $http_response_header[0], $m)) {
+            $responseHeaders = function_exists('http_get_last_response_headers')
+                ? http_get_last_response_headers()
+                : ($http_response_header ?? []);
+            if (!empty($responseHeaders) && is_array($responseHeaders)) {
+                if (preg_match('#HTTP/[\d.]+ (\d{3})#', (string) $responseHeaders[0], $m)) {
                     $httpStatus = (int) $m[1];
                 }
             }

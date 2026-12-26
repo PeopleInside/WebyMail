@@ -27,11 +27,7 @@ define('WEBYMAIL_ROOT', __DIR__);
  * Generate a cryptographically secure random nonce for CSP.
  */
 if (!isset($cspNonce)) {
-    try {
-        $cspNonce = base64_encode(random_bytes(16));
-    } catch (Exception $e) {
-        $cspNonce = md5(uniqid((string)mt_rand(), true));
-    }
+    $cspNonce = base64_encode(random_bytes(16));
 }
 
 spl_autoload_register(function (string $class): void {
@@ -67,7 +63,7 @@ session_start();
 header("Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{$cspNonce}'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'self';");
 header("X-Content-Type-Options: nosniff");
 header("X-Frame-Options: SAMEORIGIN");
-header("X-XSS-Protection: 1; mode=block");
+header("X-XSS-Protection: 0");
 header("Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()");
 header("Referrer-Policy: strict-origin-when-cross-origin");
 
@@ -120,8 +116,29 @@ function render(string $template, array $vars = [], bool $shell = true): void
 
 function redirect(string $url): never
 {
-    header('Location: ' . $url);
+    $safeUrl = str_replace(["\r", "\n"], '', $url);
+    header('Location: ' . $safeUrl);
     exit;
+}
+
+function safeRedirectBack(string $fallback): never
+{
+    $referer = trim((string) ($_SERVER['HTTP_REFERER'] ?? ''));
+    if ($referer !== '') {
+        $refClean = str_replace(["\r", "\n"], '', $referer);
+        if (str_starts_with($refClean, '?') || (str_starts_with($refClean, '/') && !str_starts_with($refClean, '//'))) {
+            redirect($refClean);
+        }
+        $parts = @parse_url($refClean);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $currentHost = strtolower((string) preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')));
+        if ($host !== '' && $currentHost !== '' && hash_equals($currentHost, $host)) {
+            $path = (string) ($parts['path'] ?? '/');
+            $query = isset($parts['query']) ? ('?' . $parts['query']) : '';
+            redirect($path . $query);
+        }
+    }
+    redirect($fallback);
 }
 
 function jsonResponse(array $data): never
@@ -630,6 +647,12 @@ function validateSourceFolder(ImapClient $imap, string $folder): string
     if (folderExists($folders, $folder)) {
         return $folder;
     }
+    foreach ($folders as $item) {
+        $name = (string) ($item['name'] ?? '');
+        if ($name !== '' && strcasecmp($name, $folder) === 0) {
+            return $name;
+        }
+    }
     // Unknown folder: silently fall back to INBOX to avoid leaking error details
     return 'INBOX';
 }
@@ -652,6 +675,96 @@ function moveToTrashOrDeleteByUid(ImapClient $imap, string $folder, int $uid, st
     } else {
         $imap->moveMessageByUid($folder, $uid, $trash);
     }
+}
+
+/**
+ * Persists a 60-second reversible move/trash batch in the user session and
+ * returns a safe public payload for the floating Undo banner.
+ *
+ * @param array<int, array{account_id:int, source_folder:string, dest_folder:string, dest_uidvalidity:int, dest_uids:array<int,int>}> $entries
+ */
+function saveUndoMoveBatch(
+    int $userId,
+    string $actionType,
+    string $sourceFolder,
+    string $sourceLabel,
+    string $destFolder,
+    string $destLabel,
+    int $movedCount,
+    array $entries
+): array {
+    $validEntries = array_values(array_filter($entries, static function (array $e): bool {
+        return (int) ($e['account_id'] ?? 0) > 0
+            && (string) ($e['source_folder'] ?? '') !== ''
+            && (string) ($e['dest_folder'] ?? '') !== ''
+            && !empty($e['dest_uids']);
+    }));
+
+    $canUndo   = !empty($validEntries) && $movedCount > 0;
+    $token     = $canUndo ? bin2hex(random_bytes(16)) : '';
+    $now       = time();
+    $expiresAt = $now + 60;
+
+    if ($canUndo) {
+        $_SESSION['wm_undo_move_batch'] = [
+            'token'         => $token,
+            'user_id'       => $userId,
+            'action_type'   => $actionType === 'move' ? 'move' : 'trash',
+            'source_folder' => $sourceFolder,
+            'source_label'  => $sourceLabel,
+            'dest_folder'   => $destFolder,
+            'dest_label'    => $destLabel,
+            'count'         => $movedCount,
+            'created_at'    => $now,
+            'expires_at'    => $expiresAt,
+            'entries'       => $validEntries,
+        ];
+    }
+
+    return [
+        'token'         => $token,
+        'action_type'   => $actionType === 'move' ? 'move' : 'trash',
+        'source_folder' => $sourceFolder,
+        'source_label'  => $sourceLabel,
+        'dest_folder'   => $destFolder,
+        'dest_label'    => $destLabel,
+        'count'         => $movedCount,
+        'expires_at'    => $expiresAt,
+        'remaining_sec' => 60,
+        'can_undo'      => $canUndo,
+    ];
+}
+
+function buildActiveUndoBatch(int $userId): ?array
+{
+    $raw = $_SESSION['wm_undo_move_batch'] ?? null;
+    if (!is_array($raw)) {
+        return null;
+    }
+    $expires = (int) ($raw['expires_at'] ?? 0);
+    $entries = is_array($raw['entries'] ?? null) ? $raw['entries'] : [];
+    if (
+        (int) ($raw['user_id'] ?? 0) !== $userId
+        || $expires <= time()
+        || empty($entries)
+        || (string) ($raw['token'] ?? '') === ''
+    ) {
+        unset($_SESSION['wm_undo_move_batch']);
+        return null;
+    }
+
+    return [
+        'token'         => (string) $raw['token'],
+        'action_type'   => (($raw['action_type'] ?? 'trash') === 'move') ? 'move' : 'trash',
+        'source_folder' => (string) ($raw['source_folder'] ?? ''),
+        'source_label'  => (string) ($raw['source_label'] ?? ''),
+        'dest_folder'   => (string) ($raw['dest_folder'] ?? ''),
+        'dest_label'    => (string) ($raw['dest_label'] ?? ''),
+        'count'         => (int) ($raw['count'] ?? 0),
+        'expires_at'    => $expires,
+        'remaining_sec' => max(1, min(60, $expires - time())),
+        'can_undo'      => true,
+    ];
 }
 
 function parseIniSize(string $value): int
@@ -1109,6 +1222,9 @@ if (
     $cachedUnifiedAccountFolders = $refreshed['unifiedAccountFolders'];
 }
 
+$activeUndoBatch = buildActiveUndoBatch($userId);
+unset($_SESSION['wm_undo_trash_batch']);
+
 $layoutCommon = [
     'session'               => $session,
     'accounts'              => $accounts,
@@ -1123,6 +1239,7 @@ $layoutCommon = [
     'unifiedFolder'         => $unifiedFolder,
     'unifiedFolders'        => $cachedUnifiedFolders,
     'unifiedAccountFolders' => $cachedUnifiedAccountFolders,
+    'activeUndoBatch'       => $activeUndoBatch,
 ];
 
 if ($action !== 'unified' && $preImap !== null) {
@@ -1252,6 +1369,236 @@ if ($action === 'empty_folder' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     redirect('?action=inbox&folder=' . urlencode($folder));
 }
 
+if ($action === 'move_all_to_trash' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $folder = trim((string) ($_POST['folder'] ?? $currentFolder));
+    if (isAjax() && $folder === $currentFolder) {
+        $rawBody = file_get_contents('php://input');
+        $jsonBody = ($rawBody !== false && $rawBody !== '') ? json_decode($rawBody, true) : null;
+        if (is_array($jsonBody) && isset($jsonBody['folder'])) {
+            $folder = trim((string) $jsonBody['folder']);
+        }
+    }
+
+    try {
+        $imap = $accountMgr->imapConnect($accountId);
+        $allFolders = $imap->getFolders();
+        if (!folderExists($allFolders, $folder)) {
+            $imap->disconnect();
+            if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Selected folder is not available.']);
+            flashSet('danger', 'Selected folder is not available.');
+            redirect('?action=inbox');
+        }
+
+        $trash = resolveTrashFolder($imap);
+        if (isTrashFolderEquivalent($folder, $trash)) {
+            $imap->disconnect();
+            if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Messages are already in Trash.']);
+            flashSet('warning', 'Messages are already in Trash.');
+            redirect('?action=inbox&folder=' . urlencode($folder));
+        }
+
+        if (!folderExists($allFolders, $trash)) {
+            $imap->disconnect();
+            if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Trash folder was not found on the mail server.']);
+            flashSet('danger', 'Trash folder was not found on the mail server.');
+            redirect('?action=inbox&folder=' . urlencode($folder));
+        }
+
+        $sourceUids = $imap->getAllUids($folder);
+        if (empty($sourceUids)) {
+            $imap->disconnect();
+            if (isAjax()) jsonResponse(['ok' => false, 'error' => 'There are no messages to move in this folder.']);
+            flashSet('info', 'There are no messages to move in this folder.');
+            redirect('?action=inbox&folder=' . urlencode($folder));
+        }
+
+        $beforeTrashUids = $imap->getAllUids($trash);
+        $beforeTrashMap  = array_flip($beforeTrashUids);
+        $trashValidity   = $imap->getUidValidity($trash);
+
+        $movedCount = $imap->moveMessagesByUids($folder, $sourceUids, $trash);
+        if ($movedCount === 0) {
+            $imap->disconnect();
+            if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Could not move messages to Trash.']);
+            flashSet('danger', 'Could not move messages to Trash.');
+            redirect('?action=inbox&folder=' . urlencode($folder));
+        }
+
+        $afterTrashUids = $imap->getAllUids($trash);
+        $movedTrashUids = [];
+        foreach ($afterTrashUids as $tUid) {
+            if (!isset($beforeTrashMap[$tUid])) {
+                $movedTrashUids[] = $tUid;
+            }
+        }
+
+        syncFolderUnreadInSession($userId, $accountId, $folder, $imap->getUnreadCount($folder));
+        syncFolderUnreadInSession($userId, $accountId, $trash, $imap->getUnreadCount($trash));
+        $sourceLabel = $imap->getFriendlyName($folder);
+        $trashLabel  = $imap->getFriendlyName($trash);
+        $imap->disconnect();
+
+        $undoPayload = saveUndoMoveBatch(
+            $userId,
+            'trash',
+            $folder,
+            $sourceLabel,
+            $trash,
+            $trashLabel,
+            $movedCount,
+            !empty($movedTrashUids) ? [[
+                'account_id'       => $accountId,
+                'source_folder'    => $folder,
+                'dest_folder'      => $trash,
+                'dest_uidvalidity' => $trashValidity,
+                'dest_uids'        => $movedTrashUids,
+            ]] : []
+        );
+
+        if (isAjax()) {
+            jsonResponse(['ok' => true, 'undo' => $undoPayload]);
+        }
+        if (empty($undoPayload['can_undo'])) {
+            flashSet('success', $movedCount . ' message(s) moved to Trash.');
+        }
+        redirect('?action=inbox&folder=' . urlencode($folder));
+    } catch (RuntimeException $e) {
+        error_log('Move all to Trash failed for user ' . $userId . ': ' . $e->getMessage());
+        if (isAjax()) {
+            jsonResponse(['ok' => false, 'error' => 'Could not move messages to Trash. Please try again.']);
+        }
+        flashSet('danger', 'Could not move messages to Trash. Please try again.');
+        redirect('?action=inbox&folder=' . urlencode($folder));
+    }
+}
+
+if (($action === 'undo_move_batch' || $action === 'undo_move_all_to_trash') && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $token = trim((string) ($_POST['token'] ?? ''));
+    if ($token === '' && isAjax()) {
+        $rawBody = file_get_contents('php://input');
+        $jsonBody = ($rawBody !== false && $rawBody !== '') ? json_decode($rawBody, true) : null;
+        if (is_array($jsonBody) && isset($jsonBody['token'])) {
+            $token = trim((string) $jsonBody['token']);
+        }
+    }
+
+    $batch = $_SESSION['wm_undo_move_batch'] ?? null;
+    if (
+        !is_array($batch)
+        || $token === ''
+        || !hash_equals((string) ($batch['token'] ?? ''), $token)
+        || (int) ($batch['user_id'] ?? 0) !== $userId
+    ) {
+        if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Undo session is no longer available.']);
+        flashSet('warning', 'Undo session is no longer available.');
+        redirect('?action=inbox');
+    }
+
+    $sourceFolder = (string) ($batch['source_folder'] ?? 'INBOX');
+    $sourceLabel  = (string) ($batch['source_label'] ?? $sourceFolder);
+    $destFolder   = (string) ($batch['dest_folder'] ?? 'Trash');
+    $destLabel    = (string) ($batch['dest_label'] ?? $destFolder);
+    $actionType   = (($batch['action_type'] ?? 'trash') === 'move') ? 'move' : 'trash';
+
+    if (time() > (int) ($batch['expires_at'] ?? 0)) {
+        unset($_SESSION['wm_undo_move_batch']);
+        if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Undo window expired (1 minute limit).']);
+        flashSet('warning', 'Undo window expired (1 minute limit).');
+        redirect('?action=inbox&folder=' . urlencode($sourceFolder));
+    }
+
+    $entries = is_array($batch['entries'] ?? null) ? $batch['entries'] : [];
+    if (empty($entries)) {
+        unset($_SESSION['wm_undo_move_batch']);
+        if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Could not determine moved messages to restore.']);
+        flashSet('warning', 'Could not determine moved messages to restore.');
+        redirect('?action=inbox&folder=' . urlencode($sourceFolder));
+    }
+
+    $restoredTotal = 0;
+    $skippedState  = false;
+    $byAccount     = [];
+    foreach ($entries as $entry) {
+        if (!is_array($entry)) continue;
+        $eAcc = (int) ($entry['account_id'] ?? 0);
+        if ($eAcc <= 0 || !$accountMgr->belongsToUser($eAcc, $userId)) {
+            continue;
+        }
+        $byAccount[$eAcc][] = $entry;
+    }
+
+    try {
+        foreach ($byAccount as $eAcc => $accEntries) {
+            $imap = null;
+            try {
+                $imap = $accountMgr->imapConnect((int) $eAcc);
+                $allFolders = $imap->getFolders();
+                foreach ($accEntries as $entry) {
+                    $eSrc      = (string) ($entry['source_folder'] ?? '');
+                    $eDst      = (string) ($entry['dest_folder'] ?? '');
+                    $eValid    = (int) ($entry['dest_uidvalidity'] ?? 0);
+                    $eUids     = is_array($entry['dest_uids'] ?? null) ? $entry['dest_uids'] : [];
+                    if ($eSrc === '' || $eDst === '' || empty($eUids)) {
+                        continue;
+                    }
+                    if (!folderExists($allFolders, $eDst) || !folderExists($allFolders, $eSrc)) {
+                        $skippedState = true;
+                        continue;
+                    }
+                    $curValid = $imap->getUidValidity($eDst);
+                    if ($eValid > 0 && $curValid > 0 && $eValid !== $curValid) {
+                        $skippedState = true;
+                        continue;
+                    }
+                    $restoredTotal += $imap->moveMessagesByUids($eDst, $eUids, $eSrc);
+                    syncFolderUnreadInSession($userId, (int) $eAcc, $eSrc, $imap->getUnreadCount($eSrc));
+                    syncFolderUnreadInSession($userId, (int) $eAcc, $eDst, $imap->getUnreadCount($eDst));
+                }
+                $imap->disconnect();
+            } catch (RuntimeException $innerErr) {
+                if ($imap !== null) {
+                    try { $imap->disconnect(); } catch (Throwable $ignored) {}
+                }
+                throw $innerErr;
+            }
+        }
+        unset($_SESSION['wm_undo_move_batch']);
+
+        if ($restoredTotal === 0 && $skippedState) {
+            $warn = 'Folder state changed; automatic restore was skipped for safety.';
+            if (isAjax()) jsonResponse(['ok' => false, 'error' => $warn]);
+            flashSet('warning', $warn);
+            redirect('?action=inbox&folder=' . urlencode($sourceFolder));
+        }
+
+        $singleAccountRestore = count($byAccount) === 1;
+        $firstAccountId = $singleAccountRestore ? (int) array_key_first($byAccount) : $accountId;
+        $redirectUrl = (!$singleAccountRestore || $firstAccountId !== $accountId)
+            ? '?action=unified&ufolder=inbox'
+            : '?action=inbox&folder=' . urlencode($sourceFolder);
+
+        if (isAjax()) {
+            jsonResponse([
+                'ok'            => true,
+                'restored'      => $restoredTotal,
+                'action_type'   => $actionType,
+                'source_folder' => $sourceFolder,
+                'source_label'  => $sourceLabel,
+                'dest_folder'   => $destFolder,
+                'dest_label'    => $destLabel,
+                'redirect'      => $redirectUrl,
+            ]);
+        }
+        flashSet('success', $restoredTotal . ' message(s) restored to "' . $sourceLabel . '".');
+        redirect($redirectUrl);
+    } catch (RuntimeException $e) {
+        error_log('Undo move batch failed for user ' . $userId . ': ' . $e->getMessage());
+        if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Could not restore messages. Please check the destination folder manually.']);
+        flashSet('danger', 'Could not restore messages. Please check the destination folder manually.');
+        redirect('?action=inbox&folder=' . urlencode($sourceFolder));
+    }
+}
+
 // ── Contacts ──────────────────────────────────────────────────────────────────
 if ($action === 'contacts_list' && isAjax()) {
     $contactMgr = new Contact($userId);
@@ -1268,7 +1615,7 @@ if ($action === 'contacts_add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($name === '' || $email === '') {
         if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Name and email are required.']);
         flashSet('danger', 'Name and email are required.');
-        redirect($_SERVER['HTTP_REFERER'] ?? '?action=inbox');
+        safeRedirectBack('?action=inbox');
     }
     
     $contactMgr = new Contact($userId);
@@ -1276,7 +1623,7 @@ if ($action === 'contacts_add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     
     if (isAjax()) jsonResponse(['ok' => true]);
     flashSet('success', 'Contact added.');
-    redirect($_SERVER['HTTP_REFERER'] ?? '?action=inbox');
+    safeRedirectBack('?action=inbox');
 }
 
 if ($action === 'contacts_edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -1290,7 +1637,7 @@ if ($action === 'contacts_edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($id === 0 || $name === '' || $email === '') {
         if (isAjax()) jsonResponse(['ok' => false, 'error' => 'ID, name and email are required.']);
         flashSet('danger', 'ID, name and email are required.');
-        redirect($_SERVER['HTTP_REFERER'] ?? '?action=inbox');
+        safeRedirectBack('?action=inbox');
     }
     
     $contactMgr = new Contact($userId);
@@ -1298,7 +1645,7 @@ if ($action === 'contacts_edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     
     if (isAjax()) jsonResponse(['ok' => true]);
     flashSet('success', 'Contact updated.');
-    redirect($_SERVER['HTTP_REFERER'] ?? '?action=inbox');
+    safeRedirectBack('?action=inbox');
 }
 
 if ($action === 'contacts_delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -1308,7 +1655,7 @@ if ($action === 'contacts_delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     
     if (isAjax()) jsonResponse(['ok' => true]);
     flashSet('success', 'Contact deleted.');
-    redirect($_SERVER['HTTP_REFERER'] ?? '?action=inbox');
+    safeRedirectBack('?action=inbox');
 }
 
 // ── Email Templates ───────────────────────────────────────────────────────────
@@ -1333,7 +1680,7 @@ if ($action === 'templates_add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($name === '') {
         if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Template name is required.']);
         flashSet('danger', 'Template name is required.');
-        redirect($_SERVER['HTTP_REFERER'] ?? '?action=compose');
+        safeRedirectBack('?action=compose');
     }
 
     $tplMgr = new EmailTemplate($userId);
@@ -1341,7 +1688,7 @@ if ($action === 'templates_add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isAjax()) jsonResponse(['ok' => true, 'id' => $newId, 'template' => $tplMgr->get($newId)]);
     flashSet('success', 'Template saved.');
-    redirect($_SERVER['HTTP_REFERER'] ?? '?action=compose');
+    safeRedirectBack('?action=compose');
 }
 
 if ($action === 'templates_edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -1354,20 +1701,20 @@ if ($action === 'templates_edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($id <= 0 || $name === '') {
         if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Template ID and name are required.']);
         flashSet('danger', 'Template ID and name are required.');
-        redirect($_SERVER['HTTP_REFERER'] ?? '?action=compose');
+        safeRedirectBack('?action=compose');
     }
 
     $tplMgr = new EmailTemplate($userId);
     if (!$tplMgr->get($id)) {
         if (isAjax()) jsonResponse(['ok' => false, 'error' => 'Template not found.']);
         flashSet('danger', 'Template not found.');
-        redirect($_SERVER['HTTP_REFERER'] ?? '?action=compose');
+        safeRedirectBack('?action=compose');
     }
     $tplMgr->edit($id, $name, $subject, $bodyHtml);
 
     if (isAjax()) jsonResponse(['ok' => true, 'template' => $tplMgr->get($id)]);
     flashSet('success', 'Template updated.');
-    redirect($_SERVER['HTTP_REFERER'] ?? '?action=compose');
+    safeRedirectBack('?action=compose');
 }
 
 if ($action === 'templates_delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -1377,7 +1724,7 @@ if ($action === 'templates_delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isAjax()) jsonResponse(['ok' => true]);
     flashSet('success', 'Template deleted.');
-    redirect($_SERVER['HTTP_REFERER'] ?? '?action=compose');
+    safeRedirectBack('?action=compose');
 }
 
 // ── Inbox ─────────────────────────────────────────────────────────────────────
@@ -1388,12 +1735,14 @@ if ($action === 'inbox' || $action === 'search') {
     $imap = null;
     $isTrash = false;
     $isSpam = false;
+    $isDrafts = false;
     try {
         $imap = $accountMgr->imapConnect($accountId);
         $mailData = $imap->getMessages($currentFolder, $page, 30, $mailFilter);
         $trash = resolveTrashFolder($imap);
         $isTrash = isTrashFolderEquivalent($currentFolder, $trash);
         $isSpam = in_array(strtoupper($currentFolder), ['SPAM', 'JUNK', 'JUNK E-MAIL'], true);
+        $isDrafts = isDraftsFolderEquivalent($currentFolder, $imap);
         $imap->disconnect();
     } catch (RuntimeException $e) {
         $errorMsg = $e->getMessage();
@@ -1410,6 +1759,7 @@ if ($action === 'inbox' || $action === 'search') {
         'mailFilter'   => $mailFilter,
         'isTrash'      => $isTrash,
         'isSpam'       => $isSpam,
+        'isDrafts'     => $isDrafts,
         'pageTitle'    => pageTitle($imap ? $imap->getFriendlyName($currentFolder) : $currentFolder),
     ]);
     exit;
@@ -1675,6 +2025,11 @@ if ($action === 'unified_bulk' && isAjax() && $_SERVER['REQUEST_METHOD'] === 'PO
 
     $errors = [];
     $succeeded = 0;
+    $movedTotal = 0;
+    $undoEntries = [];
+    $firstSrcFolder = '';
+    $firstSrcLabel  = '';
+    $firstTrashLabel = 'Trash';
     foreach ($grouped as $tAccId => $byFolder) {
         $tImap = null;
         try {
@@ -1684,9 +2039,40 @@ if ($action === 'unified_bulk' && isAjax() && $_SERVER['REQUEST_METHOD'] === 'PO
                 $validFolder = validateSourceFolder($tImap, $tFolder);
                 if ($act === 'delete') {
                     $inTrash = isTrashFolderEquivalent($validFolder, $trash);
-                    foreach ($uids as $uid) {
-                        moveToTrashOrDeleteByUid($tImap, $validFolder, (int) $uid, $trash, $inTrash);
-                        $succeeded++;
+                    if ($inTrash) {
+                        foreach ($uids as $uid) {
+                            moveToTrashOrDeleteByUid($tImap, $validFolder, (int) $uid, $trash, true);
+                            $succeeded++;
+                        }
+                    } else {
+                        $beforeTrashMap = array_flip($tImap->getAllUids($trash));
+                        $trashValidity  = $tImap->getUidValidity($trash);
+                        $movedHere      = $tImap->moveMessagesByUids($validFolder, $uids, $trash);
+                        $succeeded     += $movedHere;
+                        $movedTotal    += $movedHere;
+                        if ($movedHere > 0) {
+                            if ($firstSrcFolder === '') {
+                                $firstSrcFolder  = $validFolder;
+                                $firstSrcLabel   = $tImap->getFriendlyName($validFolder);
+                                $firstTrashLabel = $tImap->getFriendlyName($trash);
+                            }
+                            $afterTrashUids = $tImap->getAllUids($trash);
+                            $newTrashUids   = [];
+                            foreach ($afterTrashUids as $tUid) {
+                                if (!isset($beforeTrashMap[$tUid])) {
+                                    $newTrashUids[] = $tUid;
+                                }
+                            }
+                            if (!empty($newTrashUids)) {
+                                $undoEntries[] = [
+                                    'account_id'       => (int) $tAccId,
+                                    'source_folder'    => $validFolder,
+                                    'dest_folder'      => $trash,
+                                    'dest_uidvalidity' => $trashValidity,
+                                    'dest_uids'        => $newTrashUids,
+                                ];
+                            }
+                        }
                     }
                     syncFolderUnreadInSession($userId, (int) $tAccId, $validFolder, $tImap->getUnreadCount($validFolder));
                     if (!$inTrash && $trash !== $validFolder) {
@@ -1713,7 +2099,12 @@ if ($action === 'unified_bulk' && isAjax() && $_SERVER['REQUEST_METHOD'] === 'PO
     if ($succeeded === 0 && !empty($errors)) {
         jsonResponse(['ok' => false, 'error' => $errors[0]]);
     }
-    jsonResponse(['ok' => true, 'errors' => $errors]);
+    $undoPayload = null;
+    if ($act === 'delete' && $movedTotal > 0 && !empty($undoEntries)) {
+        $srcLabel = count($undoEntries) > 1 ? 'Unified mailbox' : ($firstSrcLabel ?: 'Unified mailbox');
+        $undoPayload = saveUndoMoveBatch($userId, 'trash', $firstSrcFolder ?: 'INBOX', $srcLabel, 'Trash', $firstTrashLabel, $movedTotal, $undoEntries);
+    }
+    jsonResponse(['ok' => true, 'errors' => $errors, 'undo' => $undoPayload]);
 }
 
 // ── View message ──────────────────────────────────────────────────────────────
@@ -1742,16 +2133,18 @@ if ($action === 'view') {
 
         // Redirect to compose for drafts instead of simple view
         if ($isDraft) {
-            $imap->disconnect();
+            $imap->disconnect(false);
             $folderEnc = urlencode($currentFolder);
-            $extra = $targetAccountId !== $accountId ? '&account_id=' . $targetAccountId : '';
+            $extra = ($targetAccountId !== $accountId ? '&account_id=' . $targetAccountId : '')
+                . ($fromUnified !== '' ? '&from_unified=' . urlencode($fromUnified) : '')
+                . ($mailFilter !== 'all' ? '&filter=' . urlencode($mailFilter) : '');
             header('Location: ?action=compose&folder=' . $folderEnc . '&edit_draft=' . $msgNo . $extra);
             exit;
         }
 
         // Refresh unread count now that getMessage() has marked the message as \Seen
         $freshUnread = $imap->getUnreadCount($currentFolder);
-        $imap->disconnect();
+        $imap->disconnect(false);
 
         if ($targetAccountId === $accountId) {
             foreach ($folders as &$fRef) {
@@ -1815,12 +2208,19 @@ if ($action === 'email_body') {
     $folder          = $_GET['folder'] ?? 'INBOX';
     $showImages      = !empty($_GET['images']) && $_GET['images'] === '1';
     $targetAccountId = resolveTargetAccountId($accountMgr, $userId, $accountId, isset($_GET['account_id']) ? (int)$_GET['account_id'] : null);
+    $theme           = $session['theme'] ?? ($_COOKIE['wm_theme'] ?? 'system');
+
+    // Release the PHP session file lock before blocking IMAP I/O so toggling
+    // "Show images" never stalls behind an in-flight initial body fetch.
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
 
     try {
         $imap    = $accountMgr->imapConnect($targetAccountId);
-        $folder  = validateSourceFolder($imap, $folder); // L-NEW: validate source folder
+        $folder  = validateSourceFolder($imap, $folder);
         $message = $imap->getMessage($folder, $msgNo);
-        $imap->disconnect();
+        $imap->disconnect(false);
     } catch (Throwable $e) {
         error_log('Email body load failed for user ' . $userId . ', account ' . $targetAccountId . ', folder ' . $folder . ', msg ' . $msgNo . ': ' . $e->getMessage());
         http_response_code(500);
@@ -1837,10 +2237,10 @@ if ($action === 'email_body') {
         $html = '<pre style="white-space:pre-wrap;word-break:break-word">' . htmlspecialchars($message['body_text']) . '</pre>';
     }
 
-    $theme = $session['theme'] ?? ($_COOKIE['wm_theme'] ?? 'system');
     $sanitized = sanitizeHtml($html, $showImages, $theme);
 
     header('Content-Type: text/html; charset=UTF-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     // Strict CSP for the iframe content; restrict external images when they are not explicitly requested
     $imgSrc = $showImages ? "'self' data: https:" : "'self' data:";
     header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src {$imgSrc}; script-src 'none'; frame-ancestors 'self';");
@@ -2518,13 +2918,48 @@ if ($action === 'delete' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $folder = validateSourceFolder($imap, $folder); // L-NEW: validate source folder
         $trash = resolveTrashFolder($imap);
         $inTrash = isTrashFolderEquivalent($folder, $trash);
-        moveToTrashOrDelete($imap, $folder, $msgNo, $trash, $inTrash);
+        $undoSaved = false;
+        if ($inTrash) {
+            moveToTrashOrDelete($imap, $folder, $msgNo, $trash, true);
+        } else {
+            $uid = $imap->getMessageUid($folder, $msgNo);
+            if ($uid > 0) {
+                $beforeTrashMap = array_flip($imap->getAllUids($trash));
+                $trashValidity  = $imap->getUidValidity($trash);
+                $movedHere      = $imap->moveMessagesByUids($folder, [$uid], $trash);
+                if ($movedHere > 0) {
+                    $afterTrashUids = $imap->getAllUids($trash);
+                    $newTrashUids   = [];
+                    foreach ($afterTrashUids as $tUid) {
+                        if (!isset($beforeTrashMap[$tUid])) {
+                            $newTrashUids[] = $tUid;
+                        }
+                    }
+                    if (!empty($newTrashUids)) {
+                        $srcLabel   = $imap->getFriendlyName($folder);
+                        $trashLabel = $imap->getFriendlyName($trash);
+                        saveUndoMoveBatch($userId, 'trash', $folder, $srcLabel, $trash, $trashLabel, $movedHere, [[
+                            'account_id'       => $targetAccountId,
+                            'source_folder'    => $folder,
+                            'dest_folder'      => $trash,
+                            'dest_uidvalidity' => $trashValidity,
+                            'dest_uids'        => $newTrashUids,
+                        ]]);
+                        $undoSaved = true;
+                    }
+                }
+            } else {
+                moveToTrashOrDelete($imap, $folder, $msgNo, $trash, false);
+            }
+        }
         syncFolderUnreadInSession($userId, $targetAccountId, $folder, $imap->getUnreadCount($folder));
         if (!$inTrash && $trash !== $folder) {
             syncFolderUnreadInSession($userId, $targetAccountId, $trash, $imap->getUnreadCount($trash));
         }
         $imap->disconnect();
-        flashSet('success', $inTrash ? 'Message deleted.' : 'Message moved to Trash.');
+        if (!$undoSaved) {
+            flashSet('success', $inTrash ? 'Message deleted.' : 'Message moved to Trash.');
+        }
     } catch (RuntimeException $e) {
         error_log('Delete message failed for user ' . $userId . ', account ' . $targetAccountId . ', msg ' . $msgNo . ': ' . $e->getMessage());
         flashSet('danger', 'Could not delete message. Please try again later.');
@@ -2593,11 +3028,42 @@ if ($action === 'move' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect('?action=view&folder=' . urlencode($folder) . '&msg=' . $msgNo . $viewExtra);
         }
 
-        $imap->moveMessage($folder, $msgNo, $destination);
+        $undoSaved = false;
+        $uid = $imap->getMessageUid($folder, $msgNo);
+        if ($uid > 0) {
+            $beforeDestMap = array_flip($imap->getAllUids($destination));
+            $destValidity  = $imap->getUidValidity($destination);
+            $movedHere     = $imap->moveMessagesByUids($folder, [$uid], $destination);
+            if ($movedHere > 0) {
+                $afterDestUids = $imap->getAllUids($destination);
+                $newDestUids   = [];
+                foreach ($afterDestUids as $dUid) {
+                    if (!isset($beforeDestMap[$dUid])) {
+                        $newDestUids[] = $dUid;
+                    }
+                }
+                if (!empty($newDestUids)) {
+                    $srcLabel = $imap->getFriendlyName($folder);
+                    $dstLabel = $imap->getFriendlyName($destination);
+                    saveUndoMoveBatch($userId, 'move', $folder, $srcLabel, $destination, $dstLabel, $movedHere, [[
+                        'account_id'       => $targetAccountId,
+                        'source_folder'    => $folder,
+                        'dest_folder'      => $destination,
+                        'dest_uidvalidity' => $destValidity,
+                        'dest_uids'        => $newDestUids,
+                    ]]);
+                    $undoSaved = true;
+                }
+            }
+        } else {
+            $imap->moveMessage($folder, $msgNo, $destination);
+        }
         syncFolderUnreadInSession($userId, $targetAccountId, $folder, $imap->getUnreadCount($folder));
         syncFolderUnreadInSession($userId, $targetAccountId, $destination, $imap->getUnreadCount($destination));
         $imap->disconnect();
-        flashSet('success', 'Message moved to "' . $destination . '".');
+        if (!$undoSaved) {
+            flashSet('success', 'Message moved to "' . $destination . '".');
+        }
         if ($fromUnified !== '') {
             redirect('?action=unified&ufolder=' . urlencode($fromUnified) . $filterQuery);
         }
@@ -2731,11 +3197,45 @@ if ($action === 'bulk' && isAjax()) {
             $imap->disconnect();
             jsonResponse(['ok' => false, 'error' => 'Source folder is not available.']);
         }
+        $undoPayload = null;
         if ($act === 'delete') {
             $trash = resolveTrashFolder($imap);
             $inTrash = isTrashFolderEquivalent($folder, $trash);
-            foreach ($uids as $uid) {
-                moveToTrashOrDeleteByUid($imap, $folder, $uid, $trash, $inTrash);
+            if ($inTrash) {
+                foreach ($uids as $uid) {
+                    moveToTrashOrDeleteByUid($imap, $folder, $uid, $trash, true);
+                }
+            } else {
+                $beforeTrashMap = array_flip($imap->getAllUids($trash));
+                $trashValidity  = $imap->getUidValidity($trash);
+                $movedCount     = $imap->moveMessagesByUids($folder, $uids, $trash);
+                if ($movedCount > 0) {
+                    $afterTrashUids = $imap->getAllUids($trash);
+                    $newTrashUids   = [];
+                    foreach ($afterTrashUids as $tUid) {
+                        if (!isset($beforeTrashMap[$tUid])) {
+                            $newTrashUids[] = $tUid;
+                        }
+                    }
+                    $srcLabel   = $imap->getFriendlyName($folder);
+                    $trashLabel = $imap->getFriendlyName($trash);
+                    $undoPayload = saveUndoMoveBatch(
+                        $userId,
+                        'trash',
+                        $folder,
+                        $srcLabel,
+                        $trash,
+                        $trashLabel,
+                        $movedCount,
+                        !empty($newTrashUids) ? [[
+                            'account_id'       => $accountId,
+                            'source_folder'    => $folder,
+                            'dest_folder'      => $trash,
+                            'dest_uidvalidity' => $trashValidity,
+                            'dest_uids'        => $newTrashUids,
+                        ]] : []
+                    );
+                }
             }
             syncFolderUnreadInSession($userId, $accountId, $folder, $imap->getUnreadCount($folder));
             if (!$inTrash && $trash !== $folder) {
@@ -2755,8 +3255,35 @@ if ($action === 'bulk' && isAjax()) {
                 $imap->disconnect();
                 jsonResponse(['ok' => false, 'error' => $moveError]);
             }
-            foreach ($uids as $uid) {
-                $imap->moveMessageByUid($folder, $uid, $destination);
+            $beforeDestMap = array_flip($imap->getAllUids($destination));
+            $destValidity  = $imap->getUidValidity($destination);
+            $movedCount    = $imap->moveMessagesByUids($folder, $uids, $destination);
+            if ($movedCount > 0) {
+                $afterDestUids = $imap->getAllUids($destination);
+                $newDestUids   = [];
+                foreach ($afterDestUids as $dUid) {
+                    if (!isset($beforeDestMap[$dUid])) {
+                        $newDestUids[] = $dUid;
+                    }
+                }
+                $srcLabel = $imap->getFriendlyName($folder);
+                $dstLabel = $imap->getFriendlyName($destination);
+                $undoPayload = saveUndoMoveBatch(
+                    $userId,
+                    'move',
+                    $folder,
+                    $srcLabel,
+                    $destination,
+                    $dstLabel,
+                    $movedCount,
+                    !empty($newDestUids) ? [[
+                        'account_id'       => $accountId,
+                        'source_folder'    => $folder,
+                        'dest_folder'      => $destination,
+                        'dest_uidvalidity' => $destValidity,
+                        'dest_uids'        => $newDestUids,
+                    ]] : []
+                );
             }
             syncFolderUnreadInSession($userId, $accountId, $folder, $imap->getUnreadCount($folder));
             syncFolderUnreadInSession($userId, $accountId, $destination, $imap->getUnreadCount($destination));
@@ -2783,7 +3310,7 @@ if ($action === 'bulk' && isAjax()) {
         $redirectUrl = $act === 'move'
             ? '?action=inbox&folder=' . urlencode($destination)
             : null;
-        jsonResponse(['ok' => true, 'redirect' => $redirectUrl]);
+        jsonResponse(['ok' => true, 'redirect' => $redirectUrl, 'undo' => $undoPayload]);
     } catch (RuntimeException $e) {
         error_log('Bulk action failed for user ' . $userId . ', account ' . $accountId . ', action ' . $act . ': ' . $e->getMessage());
         jsonResponse(['ok' => false, 'error' => 'Could not perform bulk action.']);
@@ -3240,6 +3767,7 @@ if ($action === 'compose') {
                 $prefill = [
                     'to'          => $orig['to'],
                     'cc'          => $orig['cc'],
+                    'bcc'         => $orig['bcc'] ?? '',
                     'subject'     => $orig['subject'],
                     'body_html'   => $bodyHtml,
                     'draft_uid'   => $orig['uid'],
@@ -3450,7 +3978,6 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $fi = finfo_open(FILEINFO_MIME_TYPE);
                 if ($fi !== false) {
                     $m = finfo_file($fi, $tmp);
-                    finfo_close($fi);
                     if ($m !== false && $m !== '') {
                         $detectedMime = $m;
                     }

@@ -23,8 +23,11 @@ if (!empty($missingExtensions)) {
     $extensionsList = implode(', ', $missingExtensions);
     
     // Genera il comando di installazione suggerito per Ubuntu/Debian
-    $phpMajorMinor = substr($phpVersion, 0, 3); // es. "8.5"
+    $phpMajorMinor = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION; // es. "8.6"
     $installCommand = "sudo apt update && sudo apt install php{$phpMajorMinor}-imap php{$phpMajorMinor}-sqlite3";
+    $imapPeclNote = version_compare($phpVersion, '8.4.0', '>=') && in_array('imap', $missingExtensions, true)
+        ? 'Su PHP 8.4+ (incluso PHP 8.6) l’estensione imap non è più inclusa nel core: installala tramite PECL (`pecl install imap`) o dal repository pacchetti del tuo server (es. Ondrej PPA / hosting panel).'
+        : '';
     
     header('HTTP/1.1 503 Service Unavailable');
     header('Content-Type: text/html; charset=UTF-8');
@@ -53,6 +56,9 @@ if (!empty($missingExtensions)) {
             <p>Per risolvere il problema, è necessario installare queste estensioni. Se hai accesso al terminale del server (Ubuntu/Debian), esegui questo comando:</p>
             <div class="command"><?php echo htmlspecialchars($installCommand); ?></div>
             <p>Dopo l'installazione, riavvia il server web (es. <code>sudo systemctl restart apache2</code>).</p>
+            <?php if ($imapPeclNote !== ''): ?>
+            <p class="note"><?php echo htmlspecialchars($imapPeclNote); ?></p>
+            <?php endif; ?>
             <p class="note">Se non hai accesso diretto al server, inoltra questo messaggio al tuo amministratore di sistema o al supporto del tuo hosting.</p>
         </div>
     </body>

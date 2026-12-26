@@ -75,74 +75,257 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
             </div>
         </div>
 
-        <!-- HTML Signature -->
+        <!-- HTML Signature (full editor matching Compose) -->
         <div class="wm-card">
-            <div class="wm-card-header">Email Signature</div>
+            <div class="wm-card-header" style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap">
+                <span>Email Signature</span>
+                <span style="font-size:.75rem;font-weight:400;color:var(--wm-text-muted)">Applies to <?= htmlspecialchars($activeEmail) ?></span>
+            </div>
             <div class="wm-card-body">
                 <form method="post" action="?action=settings_save&tab=signature" id="sig-form">
                     <?= csrfInput() ?>
                     <input type="hidden" name="signature" id="sig-hidden">
-                    <div id="sig-toolbar" class="wm-editor-group" style="margin-bottom:.5rem;align-items:center;gap:.5rem;flex-wrap:wrap">
-                        <button type="button" data-sig-cmd="bold" title="Bold"><b>B</b></button>
-                        <button type="button" data-sig-cmd="italic" title="Italic"><i>I</i></button>
-                        <button type="button" data-sig-cmd="underline" title="Underline"><u>U</u></button>
-                        <button type="button" data-sig-cmd="strikeThrough" title="Strike"><s>S</s></button>
-                        <div style="width:1px;height:16px;background:var(--wm-border)"></div>
-                        <button type="button" data-sig-cmd="justifyLeft" title="Align left">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/></svg>
-                        </button>
-                        <button type="button" data-sig-cmd="justifyCenter" title="Align center">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/></svg>
-                        </button>
-                        <button type="button" data-sig-cmd="justifyRight" title="Align right">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/></svg>
-                        </button>
-                        <div style="width:1px;height:16px;background:var(--wm-border)"></div>
-                        <button type="button" data-sig-cmd="createLink" title="Link">Link</button>
-                        <span style="display:inline-flex;align-items:center;gap:.25rem">
-                            <input type="color" data-sig-cmd="foreColor" value="#2563eb" title="Text color">
-                            <button type="button" data-sig-apply-color style="padding:.2rem .45rem">Apply</button>
-                        </span>
-                        <button type="button" id="sig-toggle-source" class="btn btn-outline btn-sm" style="margin-left:auto">HTML source</button>
+                    <input type="file" id="sig-image-input" accept="image/png,image/jpeg,image/gif,image/webp" style="display:none">
+
+                    <div id="sig-editor-container" class="wm-sig-editor-shell">
+                        <div id="sig-toolbar" class="wm-sig-toolbar">
+                            <div class="wm-editor-group">
+                                <button type="button" data-sig-cmd="undo" title="Undo" aria-label="Undo">↶</button>
+                                <button type="button" data-sig-cmd="redo" title="Redo" aria-label="Redo">↷</button>
+                            </div>
+                            <div class="wm-editor-group">
+                                <label class="wm-editor-label">Font
+                                    <select data-sig-cmd="fontName" id="sig-font-select" aria-label="Font family">
+                                        <option value="">Default</option>
+                                        <option value="Arial, sans-serif">Arial</option>
+                                        <option value="Verdana, sans-serif">Verdana</option>
+                                        <option value="Georgia, serif">Georgia</option>
+                                        <option value="'Times New Roman', serif">Times New Roman</option>
+                                        <option value="'Trebuchet MS', sans-serif">Trebuchet MS</option>
+                                        <option value="Tahoma, sans-serif">Tahoma</option>
+                                        <option value="'Courier New', monospace">Courier New</option>
+                                    </select>
+                                </label>
+                                <label class="wm-editor-label">Size
+                                    <select data-sig-cmd="fontSize" id="sig-size-select" aria-label="Font size">
+                                        <option value="3">Normal</option>
+                                        <option value="2">Small</option>
+                                        <option value="4">Large</option>
+                                        <option value="5">X-Large</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="wm-editor-group">
+                                <button type="button" data-sig-cmd="bold" title="Bold"><b>B</b></button>
+                                <button type="button" data-sig-cmd="italic" title="Italic"><i>I</i></button>
+                                <button type="button" data-sig-cmd="underline" title="Underline"><u>U</u></button>
+                                <button type="button" data-sig-cmd="strikeThrough" title="Strike"><s>S</s></button>
+                            </div>
+                            <div class="wm-editor-group">
+                                <label class="wm-editor-label">Color
+                                    <input type="color" data-sig-cmd="foreColor" value="#2563a8" id="sig-color-picker" aria-label="Text color">
+                                </label>
+                                <button type="button" id="sig-apply-color" class="btn btn-outline btn-sm">Apply</button>
+                                <label class="wm-editor-label">Highlight
+                                    <input type="color" data-sig-cmd="hiliteColor" value="#fef08a" id="sig-highlight-picker" aria-label="Highlight color">
+                                </label>
+                                <button type="button" id="sig-apply-highlight" class="btn btn-outline btn-sm">Apply</button>
+                                <button type="button" data-sig-cmd="clearColor" title="Reset color">Reset</button>
+                            </div>
+                            <div class="wm-editor-group">
+                                <button type="button" data-sig-cmd="insertOrderedList" title="Numbered list">1.</button>
+                                <button type="button" data-sig-cmd="insertUnorderedList" title="Bullet list">•</button>
+                                <button type="button" data-sig-cmd="outdent" title="Outdent">◀</button>
+                                <button type="button" data-sig-cmd="indent" title="Indent">▶</button>
+                            </div>
+                            <div class="wm-editor-group">
+                                <button type="button" data-sig-cmd="justifyLeft" title="Align left" aria-label="Align left">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/></svg>
+                                </button>
+                                <button type="button" data-sig-cmd="justifyCenter" title="Align center" aria-label="Align center">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/></svg>
+                                </button>
+                                <button type="button" data-sig-cmd="justifyRight" title="Align right" aria-label="Align right">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/></svg>
+                                </button>
+                                <button type="button" data-sig-cmd="justifyFull" title="Justify" aria-label="Justify">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg>
+                                </button>
+                            </div>
+                            <div class="wm-editor-group">
+                                <button type="button" data-sig-cmd="createLink" title="Insert or edit link" aria-label="Insert or edit link">🔗 Link</button>
+                                <button type="button" data-sig-cmd="insertImage" title="Insert image from URL" aria-label="Insert image from URL">🖼️ URL</button>
+                                <button type="button" data-sig-cmd="insertImageUpload" title="Insert image from device (max 2 MB)" aria-label="Insert image from device">🖼️ File</button>
+                                <button type="button" data-sig-cmd="insertHorizontalRule" title="Insert divider line" aria-label="Insert divider line">―</button>
+                                <button type="button" data-sig-cmd="formatBlock" data-value="blockquote" title="Quote block" aria-label="Quote block">❝</button>
+                                <button type="button" data-sig-cmd="removeFormat" title="Clear formatting" aria-label="Clear formatting">✕</button>
+                            </div>
+                            <div class="wm-editor-group" style="margin-left:auto;margin-right:0">
+                                <button type="button" id="sig-toggle-source" title="Toggle HTML source">&lt;/&gt; HTML</button>
+                            </div>
+                        </div>
+
+                        <div id="sig-editor-notice" style="display:none;padding:.45rem .75rem;font-size:.8rem;color:var(--wm-danger);background:color-mix(in srgb,var(--wm-danger) 8%,var(--wm-surface));border-bottom:1px solid var(--wm-border)"></div>
+                        <div id="sig-editor" contenteditable="true" class="wm-sig-editor-area"></div>
+                        <textarea id="sig-source" class="wm-sig-source-area" spellcheck="false" style="display:none"></textarea>
                     </div>
-                    <div id="sig-editor" contenteditable="true" style="min-height:150px;border:1px solid var(--wm-border);border-radius:7px;overflow:hidden;padding:.75rem;background:var(--wm-surface-2)"></div>
-                    <textarea id="sig-source" style="display:none;width:100%;min-height:150px;border:1px solid var(--wm-border);border-radius:7px;padding:.65rem;font-family:monospace;"></textarea>
-                    <button type="submit" class="btn btn-primary btn-sm" style="margin-top:.75rem">Save Signature</button>
+
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-top:.75rem;flex-wrap:wrap">
+                        <span style="font-size:.76rem;color:var(--wm-text-muted)">Click an inserted image to resize it (drag corners) or press Delete to remove it. Inline images max 2 MB (PNG, JPEG, GIF, WebP).</span>
+                        <button type="submit" class="btn btn-primary btn-sm">Save Signature</button>
+                    </div>
                 </form>
             </div>
         </div>
 
         <script nonce="<?= $cspNonce ?>">
         (function() {
-            var toolbar = document.getElementById('sig-toolbar');
-            var editor  = document.getElementById('sig-editor');
-            var source  = document.getElementById('sig-source');
-            var toggle  = document.getElementById('sig-toggle-source');
-            editor.innerHTML = <?= json_encode($activeSignature) ?> || '<p><br></p>';
-            try { document.execCommand('enableObjectResizing', false, true); } catch (e) {}
+            var toolbar    = document.getElementById('sig-toolbar');
+            var editor     = document.getElementById('sig-editor');
+            var source     = document.getElementById('sig-source');
+            var toggle     = document.getElementById('sig-toggle-source');
+            var imageInput = document.getElementById('sig-image-input');
+            var noticeEl   = document.getElementById('sig-editor-notice');
+            if (!toolbar || !editor || !source) return;
 
-            // ── Link popover ──────────────────────────────────────────────────────
+            var inlineLimit = 2 * 1024 * 1024;
+            var defaultColor = '';
+            editor.innerHTML = <?= json_encode($activeSignature) ?> || '<p><br></p>';
+            defaultColor = getComputedStyle(editor).color;
+            try { document.execCommand('enableObjectResizing', false, false); } catch (e) {}
+
+            function showEditorNotice(msg) {
+                if (!noticeEl) return;
+                if (!msg) {
+                    noticeEl.style.display = 'none';
+                    noticeEl.textContent = '';
+                    return;
+                }
+                noticeEl.textContent = msg;
+                noticeEl.style.display = 'block';
+                clearTimeout(showEditorNotice._t);
+                showEditorNotice._t = setTimeout(function() {
+                    noticeEl.style.display = 'none';
+                }, 5000);
+            }
+
+            function isSafeUrl(url) {
+                var trimmed = String(url || '').trim();
+                if (!trimmed) return false;
+                if (/^(https?:|mailto:|tel:)/i.test(trimmed)) return true;
+                return !/^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+            }
+
+            // ── Image resize overlay (matching Compose) ──────────────────────────
+            var MIN_IMG_SIZE = 24;
+            var resizeDirs = {
+                n: {x: 0, y: -1}, s: {x: 0, y: 1}, e: {x: 1, y: 0}, w: {x: -1, y: 0},
+                nw: {x: -1, y: -1}, ne: {x: 1, y: -1}, sw: {x: -1, y: 1}, se: {x: 1, y: 1}
+            };
+            var imgOverlay = document.createElement('div');
+            imgOverlay.style.cssText = 'position:absolute;display:none;border:2px solid var(--wm-primary,#2563a8);pointer-events:none;z-index:9998;box-sizing:border-box;';
+            Object.keys(resizeDirs).forEach(function(dir) {
+                var h = document.createElement('div');
+                h.dataset.dir = dir;
+                var pos = 'position:absolute;width:10px;height:10px;background:#fff;border:1.5px solid var(--wm-primary,#2563a8);border-radius:2px;pointer-events:auto;box-sizing:border-box;';
+                var top = dir.indexOf('n') !== -1 ? '-5px' : (dir.indexOf('s') !== -1 ? 'calc(100% - 5px)' : 'calc(50% - 5px)');
+                var left = dir.indexOf('w') !== -1 ? '-5px' : (dir.indexOf('e') !== -1 ? 'calc(100% - 5px)' : 'calc(50% - 5px)');
+                var cursor = (dir === 'nw' || dir === 'se') ? 'nwse-resize' : ((dir === 'ne' || dir === 'sw') ? 'nesw-resize' : ((dir === 'n' || dir === 's') ? 'ns-resize' : 'ew-resize'));
+                h.style.cssText = pos + 'top:' + top + ';left:' + left + ';cursor:' + cursor + ';';
+                imgOverlay.appendChild(h);
+            });
+            document.body.appendChild(imgOverlay);
+
+            var dragState = null;
+            function hideOverlay() {
+                imgOverlay.style.display = 'none';
+                imgOverlay._target = null;
+                dragState = null;
+            }
+            function showOverlay(target) {
+                if (!target) return;
+                var rect = target.getBoundingClientRect();
+                imgOverlay._target = target;
+                imgOverlay.style.display = 'block';
+                imgOverlay.style.width = rect.width + 'px';
+                imgOverlay.style.height = rect.height + 'px';
+                imgOverlay.style.left = (window.scrollX + rect.left) + 'px';
+                imgOverlay.style.top = (window.scrollY + rect.top) + 'px';
+            }
+            function getEventCoords(e) {
+                if (e.touches && e.touches.length) return {x: e.touches[0].clientX, y: e.touches[0].clientY};
+                if (e.changedTouches && e.changedTouches.length) return {x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY};
+                return {x: e.clientX, y: e.clientY};
+            }
+            function onMove(e) {
+                if (!dragState) return;
+                e.preventDefault();
+                var coords = getEventCoords(e);
+                var dx = coords.x - dragState.startX;
+                var dy = coords.y - dragState.startY;
+                var dir = dragState.dir;
+                var newW = Math.max(MIN_IMG_SIZE, dragState.startW + dx * (dir.x || 0));
+                var newH = Math.max(MIN_IMG_SIZE, dragState.startH + dy * (dir.y || 0));
+                dragState.target.style.width = Math.round(newW) + 'px';
+                dragState.target.style.height = Math.round(newH) + 'px';
+                showOverlay(dragState.target);
+            }
+            function onUp() {
+                dragState = null;
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+                document.removeEventListener('touchmove', onMove);
+                document.removeEventListener('touchend', onUp);
+            }
+            function startDrag(e, dir) {
+                var target = imgOverlay._target;
+                if (!target) return;
+                e.preventDefault();
+                var coords = getEventCoords(e);
+                dragState = {
+                    target: target,
+                    startX: coords.x,
+                    startY: coords.y,
+                    startW: target.getBoundingClientRect().width,
+                    startH: target.getBoundingClientRect().height,
+                    dir: dir
+                };
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onUp);
+                document.addEventListener('touchmove', onMove, {passive: false});
+                document.addEventListener('touchend', onUp);
+            }
+            imgOverlay.addEventListener('mousedown', function(e) {
+                var dir = resizeDirs[e.target.dataset.dir];
+                if (dir) startDrag(e, dir);
+            });
+            imgOverlay.addEventListener('touchstart', function(e) {
+                var dir = resizeDirs[e.target.dataset.dir];
+                if (dir) startDrag(e, dir);
+            }, {passive: false});
+            window.addEventListener('scroll', function() {
+                if (imgOverlay._target) showOverlay(imgOverlay._target);
+            }, true);
+
+            // ── Link popover ─────────────────────────────────────────────────────
             var linkPopover = document.createElement('div');
             linkPopover.style.cssText = 'position:fixed;z-index:9999;display:none;align-items:center;gap:.4rem;' +
-                'background:var(--wm-surface-2,#fff);border:1px solid var(--wm-border,#ccc);' +
-                'border-radius:6px;padding:.35rem .5rem;box-shadow:0 2px 8px rgba(0,0,0,.15);' +
+                'background:var(--wm-surface,#fff);border:1px solid var(--wm-border,#ccc);' +
+                'border-radius:8px;padding:.35rem .55rem;box-shadow:0 4px 14px rgba(15,35,56,.18);' +
                 'font-size:.82rem;max-width:320px;';
             document.body.appendChild(linkPopover);
 
             var currentAnchor = null;
-
             function removeLinkNode(a) {
-                if (!a.parentNode) return;
+                if (!a || !a.parentNode) return;
                 var frag = document.createDocumentFragment();
                 while (a.firstChild) frag.appendChild(a.firstChild);
                 a.parentNode.replaceChild(frag, a);
             }
-
             function hideLinkPopover() {
                 linkPopover.style.display = 'none';
                 currentAnchor = null;
             }
-
             function showLinkPopover(anchor) {
                 currentAnchor = anchor;
                 var href = anchor.getAttribute('href') || '';
@@ -152,7 +335,7 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
                 var urlSpan = document.createElement('span');
                 urlSpan.title = href;
                 urlSpan.textContent = href;
-                urlSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;color:var(--wm-primary,#2563eb);';
+                urlSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;color:var(--wm-primary,#2563a8);';
                 linkPopover.appendChild(urlSpan);
 
                 var sep = document.createElement('span');
@@ -160,7 +343,7 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
                 linkPopover.appendChild(sep);
 
                 var openA = document.createElement('a');
-                openA.href = href;
+                openA.href = isSafeUrl(href) ? href : '#';
                 openA.target = '_blank';
                 openA.rel = 'noopener noreferrer';
                 openA.title = 'Open in new tab';
@@ -180,7 +363,13 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
                     var newUrl = prompt('Edit URL', a.getAttribute('href') || '');
                     if (newUrl === null) return;
                     newUrl = newUrl.trim();
-                    if (newUrl === '') { removeLinkNode(a); } else { a.href = newUrl; }
+                    if (newUrl === '') {
+                        removeLinkNode(a);
+                    } else if (isSafeUrl(newUrl)) {
+                        a.href = newUrl;
+                    } else {
+                        showEditorNotice('Only http, https, mailto, and tel links are allowed.');
+                    }
                     editor.focus();
                 });
                 linkPopover.appendChild(editBtn);
@@ -201,13 +390,19 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
 
                 linkPopover.style.display = 'flex';
                 var left = Math.max(4, Math.min(rect.left, window.innerWidth - 324));
-                var top  = rect.bottom + 5;
+                var top = rect.bottom + 5;
                 if (top + 44 > window.innerHeight) top = rect.top - 49;
                 linkPopover.style.left = left + 'px';
-                linkPopover.style.top  = top  + 'px';
+                linkPopover.style.top = top + 'px';
             }
 
             editor.addEventListener('click', function(e) {
+                if (e.target && e.target.tagName === 'IMG') {
+                    hideLinkPopover();
+                    showOverlay(e.target);
+                    return;
+                }
+                hideOverlay();
                 var node = e.target;
                 while (node && node !== editor) {
                     if (node.tagName === 'A') {
@@ -230,30 +425,82 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
                     !editor.contains(e.target)) {
                     hideLinkPopover();
                 }
+                if (imgOverlay._target &&
+                    !imgOverlay.contains(e.target) &&
+                    e.target !== imgOverlay._target &&
+                    !toolbar.contains(e.target)) {
+                    hideOverlay();
+                }
             }, true);
 
-            // ── Toolbar commands ──────────────────────────────────────────────────
+            document.addEventListener('keydown', function(e) {
+                if ((e.key === 'Delete' || e.key === 'Backspace') && imgOverlay._target) {
+                    var target = imgOverlay._target;
+                    hideOverlay();
+                    if (target.parentNode) target.parentNode.removeChild(target);
+                    editor.focus();
+                    e.preventDefault();
+                }
+            });
+
+            // ── Toolbar commands (Compose parity) ────────────────────────────────
             toolbar.querySelectorAll('button[data-sig-cmd]').forEach(function(btn) {
                 btn.addEventListener('click', function(e) {
                     e.preventDefault();
                     hideLinkPopover();
+                    showEditorNotice('');
                     var cmd = btn.dataset.sigCmd;
-                    var val = null;
+                    var val = btn.dataset.value || null;
+
                     if (cmd === 'createLink') {
+                        var overlayTarget = imgOverlay._target;
                         var existingAnchor = null;
                         var existingUrl = '';
-                        var sel = window.getSelection();
-                        if (sel && sel.rangeCount > 0) {
-                            var container = sel.getRangeAt(0).commonAncestorContainer;
-                            var node = container.nodeType === 3 ? container.parentNode : container;
-                            while (node && node !== editor) {
-                                if (node.tagName === 'A') { existingAnchor = node; existingUrl = node.getAttribute('href') || ''; break; }
-                                node = node.parentNode;
+                        if (overlayTarget) {
+                            var parentNode = overlayTarget.parentNode;
+                            if (parentNode && parentNode.tagName === 'A') {
+                                existingUrl = parentNode.getAttribute('href') || '';
+                            }
+                        } else {
+                            var sel = window.getSelection();
+                            if (sel && sel.rangeCount > 0) {
+                                var container = sel.getRangeAt(0).commonAncestorContainer;
+                                var node = container.nodeType === 3 ? container.parentNode : container;
+                                while (node && node !== editor) {
+                                    if (node.tagName === 'A') {
+                                        existingAnchor = node;
+                                        existingUrl = node.getAttribute('href') || '';
+                                        break;
+                                    }
+                                    node = node.parentNode;
+                                }
                             }
                         }
-                        val = prompt('Enter URL', existingUrl);
+                        val = prompt('Enter URL (https://, mailto:, tel:)', existingUrl);
                         if (val === null) return;
                         val = val.trim();
+                        if (val !== '' && !isSafeUrl(val)) {
+                            showEditorNotice('Only http, https, mailto, and tel links are allowed.');
+                            return;
+                        }
+                        if (overlayTarget) {
+                            var existing = overlayTarget.parentNode;
+                            if (val === '') {
+                                if (existing && existing.tagName === 'A') {
+                                    existing.parentNode.insertBefore(overlayTarget, existing);
+                                    existing.parentNode.removeChild(existing);
+                                }
+                            } else if (existing && existing.tagName === 'A') {
+                                existing.href = val;
+                            } else {
+                                var a = document.createElement('a');
+                                a.href = val;
+                                overlayTarget.parentNode.insertBefore(a, overlayTarget);
+                                a.appendChild(overlayTarget);
+                            }
+                            editor.focus();
+                            return;
+                        }
                         if (existingAnchor) {
                             if (val === '') { removeLinkNode(existingAnchor); } else { existingAnchor.href = val; }
                             editor.focus();
@@ -265,27 +512,91 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
                             return;
                         }
                     }
+
+                    if (cmd === 'insertImage') {
+                        val = prompt('Image URL (https://)');
+                        if (!val) return;
+                        val = val.trim();
+                        if (!/^https?:\/\//i.test(val)) {
+                            showEditorNotice('Please enter a valid http:// or https:// image URL.');
+                            return;
+                        }
+                    }
+
+                    if (cmd === 'insertImageUpload' && imageInput) {
+                        imageInput.click();
+                        return;
+                    }
+
+                    if (cmd === 'clearColor') {
+                        var currentDefault = getComputedStyle(editor).color || defaultColor;
+                        document.execCommand('foreColor', false, currentDefault);
+                        document.execCommand('hiliteColor', false, 'transparent');
+                        editor.focus();
+                        return;
+                    }
+
                     document.execCommand(cmd, false, val);
                     editor.focus();
                 });
             });
 
-            toolbar.querySelectorAll('input[data-sig-cmd]').forEach(function(input) {
-                input.addEventListener('change', function() {
-                    var cmd = input.dataset.sigCmd;
-                    document.execCommand(cmd, false, input.value);
+            toolbar.querySelectorAll('input[data-sig-cmd], select[data-sig-cmd]').forEach(function(el) {
+                el.addEventListener('change', function() {
+                    var cmd = el.dataset.sigCmd;
+                    if (!el.value && cmd === 'fontName') {
+                        document.execCommand('removeFormat', false, null);
+                    } else if (el.value) {
+                        document.execCommand(cmd, false, el.value);
+                    }
                     editor.focus();
                 });
             });
 
-            toolbar.querySelector('[data-sig-apply-color]')?.addEventListener('click', function(e) {
+            document.getElementById('sig-apply-color')?.addEventListener('click', function(e) {
                 e.preventDefault();
-                var picker = toolbar.querySelector('input[data-sig-cmd="foreColor"]');
+                var picker = document.getElementById('sig-color-picker');
                 if (picker) {
                     document.execCommand('foreColor', false, picker.value);
                     editor.focus();
                 }
             });
+
+            document.getElementById('sig-apply-highlight')?.addEventListener('click', function(e) {
+                e.preventDefault();
+                var picker = document.getElementById('sig-highlight-picker');
+                if (picker) {
+                    document.execCommand('hiliteColor', false, picker.value);
+                    editor.focus();
+                }
+            });
+
+            if (imageInput) {
+                imageInput.addEventListener('change', function() {
+                    var file = imageInput.files && imageInput.files[0];
+                    if (!file) return;
+                    if (!/^image\/(png|jpeg|gif|webp)$/i.test(file.type)) {
+                        showEditorNotice('Only PNG, JPEG, GIF, and WebP images are supported.');
+                        imageInput.value = '';
+                        return;
+                    }
+                    if (file.size > inlineLimit) {
+                        showEditorNotice('Inline signature images are limited to 2 MB.');
+                        imageInput.value = '';
+                        return;
+                    }
+                    var reader = new FileReader();
+                    reader.onload = function(ev) {
+                        var dataUrl = ev.target && ev.target.result;
+                        if (dataUrl) {
+                            document.execCommand('insertImage', false, dataUrl);
+                            editor.focus();
+                        }
+                    };
+                    reader.readAsDataURL(file);
+                    imageInput.value = '';
+                });
+            }
 
             function syncSourceFromEditor() {
                 source.value = editor.innerHTML;
@@ -293,21 +604,29 @@ $activeEmail     = $activeAccount['email'] ?? ($user['email'] ?? 'this account')
             function syncEditorFromSource() {
                 editor.innerHTML = source.value || '<p><br></p>';
             }
+
             toggle?.addEventListener('click', function() {
+                hideOverlay();
+                hideLinkPopover();
                 if (source.style.display === 'none') {
                     syncSourceFromEditor();
                     source.style.display = 'block';
                     editor.style.display = 'none';
-                    toggle.textContent = 'Visual editor';
+                    toggle.textContent = 'Visual';
+                    toggle.title = 'Switch to visual editor';
                 } else {
                     syncEditorFromSource();
                     source.style.display = 'none';
                     editor.style.display = 'block';
-                    toggle.textContent = 'HTML source';
+                    toggle.textContent = '</> HTML';
+                    toggle.title = 'Toggle HTML source';
+                    editor.focus();
                 }
             });
 
             document.getElementById('sig-form').addEventListener('submit', function() {
+                hideOverlay();
+                hideLinkPopover();
                 if (source.style.display !== 'none') {
                     syncEditorFromSource();
                 }

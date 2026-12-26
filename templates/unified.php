@@ -132,11 +132,11 @@ if (!empty($unifiedFolders)) {
         $mAccId  = (int) ($msg['account_id'] ?? 0);
         $mFolder = (string) ($msg['account_folder'] ?? 'INBOX');
         $mColor  = $accountColorMap[$mAccId] ?? $badgePalette[0];
-        $viewUrl = '?action=view&account_id=' . $mAccId
-                 . '&folder=' . urlencode($mFolder)
-                 . '&msg=' . (int) ($msg['msg_no'] ?? 0)
-                 . '&from_unified=' . $ufolderEnc
-                 . $filterParam;
+        $viewUrl = ($ufolder === 'drafts'
+            ? '?action=compose&account_id=' . $mAccId . '&folder=' . urlencode($mFolder) . '&edit_draft=' . (int) ($msg['msg_no'] ?? 0)
+            : '?action=view&account_id=' . $mAccId . '&folder=' . urlencode($mFolder) . '&msg=' . (int) ($msg['msg_no'] ?? 0))
+            . '&from_unified=' . $ufolderEnc
+            . $filterParam;
         $senderStr     = (string) ($msg['from'] ?? '');
         $cleanSender   = trim(preg_replace('/<.*?>/', '', $senderStr), " \t\n\r\0\x0B\"'");
         $senderInitial = strtoupper(substr($cleanSender ?: 'M', 0, 1));
